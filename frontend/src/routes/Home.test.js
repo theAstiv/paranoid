@@ -148,6 +148,30 @@ describe('Home — filtering', () => {
     await fireEvent.click(screen.getByRole('button', { name: /completed/ }))
     expect(screen.getByText('clear ×')).toBeInTheDocument()
   })
+
+  // BB-106: the active chip is announced and marked by shape, not colour alone.
+  it('marks the active status and framework chips with aria-pressed and a check', async () => {
+    render(Home)
+    await waitFor(() => expect(screen.getByText('API Gateway')).toBeInTheDocument())
+    const completed = screen.getByRole('button', { name: /completed/ })
+    const maestro = screen.getByRole('button', { name: /MAESTRO/ })
+    expect(completed).toHaveAttribute('aria-pressed', 'false')
+    expect(completed.querySelector('[data-selected-mark]')).toBeNull()
+
+    await fireEvent.click(completed)
+    await fireEvent.click(maestro)
+    expect(completed).toHaveAttribute('aria-pressed', 'true')
+    expect(completed.querySelector('[data-selected-mark]')).not.toBeNull()
+    expect(maestro).toHaveAttribute('aria-pressed', 'true')
+    expect(maestro.querySelector('[data-selected-mark]')).not.toBeNull()
+    const stride = screen.getByRole('button', { name: /STRIDE/ })
+    expect(stride).toHaveAttribute('aria-pressed', 'false')
+    expect(stride.querySelector('[data-selected-mark]')).toBeNull()
+
+    await fireEvent.click(completed)
+    expect(completed).toHaveAttribute('aria-pressed', 'false')
+    expect(completed.querySelector('[data-selected-mark]')).toBeNull()
+  })
 })
 
 describe('Home — delete', () => {

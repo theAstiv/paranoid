@@ -45,7 +45,7 @@
   <div class="border-b border-c-border px-6 py-4 overflow-x-auto">
     <div class="flex items-center gap-2 flex-nowrap min-w-max">
       {#each steps as label, i}
-        <div class="flex items-center gap-2 flex-shrink-0">
+        <div class="flex items-center gap-2 flex-shrink-0" aria-current={i === currentStep ? 'step' : undefined}>
           <div class="flex items-center justify-center w-6 h-6 rounded-panel text-xs font-semibold flex-shrink-0
             {i < currentStep
               ? 'bg-c-accent/20 text-c-accent border border-c-accent/40'

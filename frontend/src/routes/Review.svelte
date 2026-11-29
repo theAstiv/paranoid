@@ -10,6 +10,7 @@
   import ThreatCard from '../components/ThreatCard.svelte'
   import ExportMenu from '../components/ExportMenu.svelte'
   import ActiveRunBanner from '../components/ActiveRunBanner.svelte'
+  import CheckMark from '../components/CheckMark.svelte'
 
   /** @type {{ params?: { id: string } }} */
   let { params = {} } = $props()
@@ -425,13 +426,15 @@
 
   <!-- Status filters + bulk actions -->
   <div class="flex items-center justify-between gap-4 flex-wrap">
-    <div class="flex gap-1">
+    <div class="flex gap-1" role="group" aria-label="Threat status">
       {#each STATUS_FILTERS as f}
         <button
           type="button"
+          aria-pressed={filter === f}
           onclick={() => filter = f}
-          class="px-3 py-1 text-sm rounded-panel capitalize transition-colors
+          class="inline-flex items-center gap-1 px-3 py-1 text-sm rounded-panel capitalize transition-colors
             {filter === f ? 'bg-c-accent text-[#04141A] font-medium' : 'text-c-muted hover:bg-c-well hover:text-c-text2'}">
+          {#if filter === f}<CheckMark />{/if}
           {f}
           <span class="font-mono text-[11px] ml-0.5">
             {#if f === 'all'}({$threats.length}){:else if f === 'pending'}({pendingThreats.length}){:else}({$threats.filter(t => t.status === f).length}){/if}
@@ -476,11 +479,13 @@
         <!-- STRIDE category -->
         <div class="space-y-1">
           <p class="font-mono text-[10px] font-semibold text-c-muted uppercase tracking-wide">STRIDE Category</p>
-          <div class="flex flex-wrap gap-1">
+          <div class="flex flex-wrap gap-1" role="group" aria-label="STRIDE category">
             {#each STRIDE_CATEGORIES as cat}
               <button type="button" onclick={() => toggleCategory(cat)}
-                class="px-2 py-0.5 text-[11px] font-mono rounded-chip border transition-colors
+                aria-pressed={selectedCategories.includes(cat)}
+                class="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono rounded-chip border transition-colors
                   {selectedCategories.includes(cat) ? 'chip-accent' : 'chip-gray'}">
+                {#if selectedCategories.includes(cat)}<CheckMark />{/if}
                 {cat}
               </button>
             {/each}
@@ -490,11 +495,13 @@
         <!-- Source -->
         <div class="space-y-1">
           <p class="font-mono text-[10px] font-semibold text-c-muted uppercase tracking-wide">Source</p>
-          <div class="flex gap-1">
+          <div class="flex gap-1" role="group" aria-label="Source">
             {#each sourceOptions as [val, label]}
               <button type="button" onclick={() => sourceFilter = val}
-                class="px-2 py-0.5 text-[11px] font-mono rounded-chip border transition-colors
+                aria-pressed={sourceFilter === val}
+                class="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono rounded-chip border transition-colors
                   {sourceFilter === val ? 'chip-accent' : 'chip-gray'}">
+                {#if sourceFilter === val}<CheckMark />{/if}
                 {label}
               </button>
             {/each}

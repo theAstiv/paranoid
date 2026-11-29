@@ -57,6 +57,21 @@ describe('App — toasts are announced (BB-102)', () => {
   })
 })
 
+describe('App — nav marks the current page (BB-106)', () => {
+  it('sets aria-current="page" on the active nav link only, and follows the route', async () => {
+    render(App)
+    const models = await screen.findByRole('link', { name: 'Threat Models' })
+    const dashboard = screen.getByRole('link', { name: 'Dashboard' })
+    expect(models).toHaveAttribute('aria-current', 'page')
+    expect(dashboard).not.toHaveAttribute('aria-current')
+
+    window.location.hash = '#/dashboard'
+    await waitFor(() => expect(dashboard).toHaveAttribute('aria-current', 'page'))
+    expect(models).not.toHaveAttribute('aria-current')
+    expect(document.querySelectorAll('nav [aria-current="page"]')).toHaveLength(1)
+  })
+})
+
 describe('App — menus (BB-100)', () => {
   it.each([
     ['Switch project', 'project'],

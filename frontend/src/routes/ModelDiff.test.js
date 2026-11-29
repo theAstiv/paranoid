@@ -71,6 +71,14 @@ beforeEach(() => {
   })
 })
 
+/** Run the default diff (latest version against the one before) and wait for its threats. */
+async function runVersionDiff() {
+  render(ModelDiff, { props: { params: { id: 'm1' } } })
+  await screen.findByLabelText('From')
+  await fireEvent.click(screen.getByRole('button', { name: 'Compare' }))
+  await screen.findByText('New SSRF')
+}
+
 describe('ModelDiff — version mode', () => {
   it('defaults to an earlier version, latest run against the one before, without loading other models', async () => {
     render(ModelDiff, { props: { params: { id: 'm1' } } })
@@ -160,5 +168,48 @@ describe('ModelDiff — model mode', () => {
 
     expect(await screen.findByLabelText('Compare against')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'An earlier version of this model' })).toBeDisabled()
+  })
+})
+
+describe('ModelDiff — filter tabs', () => {
+  it('filters the threat list by change kind', async () => {
+    await runVersionDiff()
+    await fireEvent.click(screen.getByRole('button', { name: /^Added/ }))
+    expect(screen.getByText('New SSRF')).toBeInTheDocument()
+    expect(screen.queryByText('Old replay')).toBeNull()
+  })
+
+  // BB-106: the active filter is announced and check-marked, not just filled.
+  it('marks only the active filter with aria-pressed and a check', async () => {
+    await runVersionDiff()
+    const all = screen.getByRole('button', { name: /^All/ })
+    const removed = screen.getByRole('button', { name: /^Removed/ })
+    expect(all).toHaveAttribute('aria-pressed', 'true')
+    expect(all.querySelector('[data-selected-mark]')).not.toBeNull()
+    expect(removed).toHaveAttribute('aria-pressed', 'false')
+    expect(removed.querySelector('[data-selected-mark]')).toBeNull()
+
+    await fireEvent.click(removed)
+    expect(removed).toHaveAttribute('aria-pressed', 'true')
+    expect(removed.querySelector('[data-selected-mark]')).not.toBeNull()
+    expect(all).toHaveAttribute('aria-pressed', 'false')
+    expect(all.querySelector('[data-selected-mark]')).toBeNull()
+  })
+})
+
+describe('ModelDiff — mode switch', () => {
+  // BB-106: the mode switch (added in A5) also shows its selection by shape.
+  it('check-marks only the selected mode', async () => {
+    render(ModelDiff, { props: { params: { id: 'm1' } } })
+    await screen.findByLabelText('From')
+    const versionMode = screen.getByRole('button', { name: 'An earlier version of this model' })
+    const modelMode = screen.getByRole('button', { name: 'Another model' })
+    expect(versionMode.querySelector('[data-selected-mark]')).not.toBeNull()
+    expect(modelMode.querySelector('[data-selected-mark]')).toBeNull()
+
+    await fireEvent.click(modelMode)
+    expect(modelMode).toHaveAttribute('aria-pressed', 'true')
+    expect(modelMode.querySelector('[data-selected-mark]')).not.toBeNull()
+    expect(versionMode.querySelector('[data-selected-mark]')).toBeNull()
   })
 })

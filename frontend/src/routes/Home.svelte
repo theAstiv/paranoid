@@ -5,6 +5,7 @@
   import { models, notify, currentProject, currentUser } from '../lib/stores.js'
   import { canEditProject, canOwnProject } from '../lib/utils.js'
   import ModelCard from '../components/ModelCard.svelte'
+  import CheckMark from '../components/CheckMark.svelte'
 
   // Creating a model needs editor; a viewer would get a 403.
   $: canCreate = canEditProject($currentProject, $currentUser)
@@ -76,7 +77,7 @@
 
   <!-- Filter chips -->
   {#if !loading && $models.length > 0}
-    <div class="flex items-center gap-2 flex-wrap mb-6">
+    <div class="flex items-center gap-2 flex-wrap mb-6" role="group" aria-label="Filter models">
       <!-- Status filters -->
       {#each STATUS_FILTERS as s}
         {@const active = filterStatus === s}
@@ -84,12 +85,14 @@
         {#if count > 0}
           <button
             type="button"
+            aria-pressed={active}
             on:click={() => filterStatus = active ? '' : s}
-            class="font-mono text-[11px] px-2.5 py-1 rounded-chip border transition-all
+            class="inline-flex items-center gap-1 font-mono text-[11px] px-2.5 py-1 rounded-chip border transition-all
                    {active
                      ? 'bg-c-accent/20 text-c-accent border-c-accent/40'
                      : 'bg-c-panel border-c-border text-c-muted hover:border-c-border-strong hover:text-c-text3'}"
           >
+            {#if active}<CheckMark />{/if}
             {s.replace(/_/g, ' ')}
             <span class="ml-1 opacity-60">{count}</span>
           </button>
@@ -103,12 +106,14 @@
         {#if count > 0}
           <button
             type="button"
+            aria-pressed={active}
             on:click={() => filterFramework = active ? '' : fw}
-            class="font-mono text-[11px] px-2.5 py-1 rounded-chip border transition-all
+            class="inline-flex items-center gap-1 font-mono text-[11px] px-2.5 py-1 rounded-chip border transition-all
                    {active
                      ? 'bg-c-blue/20 text-c-blue border-c-blue/40'
                      : 'bg-c-panel border-c-border text-c-muted hover:border-c-border-strong hover:text-c-text3'}"
           >
+            {#if active}<CheckMark />{/if}
             {fw}
             <span class="ml-1 opacity-60">{count}</span>
           </button>

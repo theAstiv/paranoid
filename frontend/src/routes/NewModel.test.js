@@ -509,6 +509,25 @@ describe('NewModel — step 7 (AI components)', () => {
     expect(screen.getByRole('button', { name: 'Both' }).className).toContain('chip-accent')
     expect(screen.getByRole('button', { name: 'DREAD only' }).className).not.toContain('chip-accent')
   })
+
+  // BB-106: the chosen scoring method is announced and check-marked.
+  it('marks the chosen scoring method with aria-pressed and a check', async () => {
+    render(NewModel)
+    await fireEvent.input(screen.getByLabelText('Model title'), { target: { value: 'Sys' } })
+    await goToStep(7)
+    const dread = screen.getByRole('button', { name: 'DREAD only' })
+    const cvss = screen.getByRole('button', { name: 'CVSS only' })
+    expect(dread).toHaveAttribute('aria-pressed', 'true')
+    expect(dread.querySelector('[data-selected-mark]')).not.toBeNull()
+    expect(cvss).toHaveAttribute('aria-pressed', 'false')
+    expect(cvss.querySelector('[data-selected-mark]')).toBeNull()
+
+    await fireEvent.click(cvss)
+    expect(cvss).toHaveAttribute('aria-pressed', 'true')
+    expect(cvss.querySelector('[data-selected-mark]')).not.toBeNull()
+    expect(dread).toHaveAttribute('aria-pressed', 'false')
+    expect(dread.querySelector('[data-selected-mark]')).toBeNull()
+  })
 })
 
 describe('NewModel — step 8 (review & submit)', () => {

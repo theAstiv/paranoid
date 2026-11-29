@@ -55,12 +55,12 @@
   const STANDALONE_ROUTES = new Set(['/login', '/register'])
   $: isStandalone = STANDALONE_ROUTES.has($location)
 
-  // Active-route helper for nav items
-  /** @param {string} path */
-  function isActive(path) {
-    if (path === '/') return $location === '/'
-    return $location.startsWith(path)
-  }
+  // Active-route helper for nav items. A reactive declaration, not a plain
+  // function: legacy-mode templates only re-run a call when its arguments or
+  // the function itself change, so a function reading $location left the
+  // highlight (and aria-current) on the page the shell first loaded.
+  /** @type {(path: string) => boolean} */
+  $: isActive = (path) => path === '/' ? $location === '/' : $location.startsWith(path)
 
   // Backend health
   let backendOk = true
@@ -285,7 +285,7 @@
           <div class="absolute left-3 mt-1 w-[240px] bg-c-panel border border-c-border rounded-card shadow-xl z-50 animate-pop-in py-1.5">
             <p class="font-mono text-[10px] text-c-faint uppercase tracking-[0.08em] px-3 pb-1.5 pt-0.5">Switch project</p>
             <!-- Current project -->
-            <button class="w-full flex items-center gap-2.5 px-3 py-2 bg-c-accent/10 text-left">
+            <button class="w-full flex items-center gap-2.5 px-3 py-2 bg-c-accent/10 text-left" aria-current="true">
               <div class="w-6 h-6 rounded-chip bg-c-accent flex items-center justify-center flex-shrink-0">
                 <span class="font-mono text-[11px] font-semibold text-[#04141A]">{projectName.charAt(0)}</span>
               </div>
@@ -366,6 +366,7 @@
           <ul class="space-y-0.5">
             <li>
               <a href="#/dashboard" use:link
+                aria-current={isActive('/dashboard') ? 'page' : undefined}
                 class="flex items-center gap-2.5 px-2.5 py-2 rounded-panel text-[13px] transition-colors
                   {isActive('/dashboard')
                     ? 'bg-c-accent/10 text-c-accent font-medium'
@@ -383,6 +384,7 @@
             </li>
             <li>
               <a href="#/" use:link
+                aria-current={isActive('/') && !isActive('/models') && !isActive('/sources') && !isActive('/settings') ? 'page' : undefined}
                 class="flex items-center gap-2.5 px-2.5 py-2 rounded-panel text-[13px] transition-colors
                   {isActive('/') && !isActive('/models') && !isActive('/sources') && !isActive('/settings')
                     ? 'bg-c-accent/10 text-c-accent font-medium'
@@ -400,6 +402,7 @@
             </li>
             <li>
               <a href="#/sources" use:link
+                aria-current={isActive('/sources') ? 'page' : undefined}
                 class="flex items-center gap-2.5 px-2.5 py-2 rounded-panel text-[13px] transition-colors
                   {isActive('/sources')
                     ? 'bg-c-accent/10 text-c-accent font-medium'
@@ -418,6 +421,7 @@
             {#if canManageProject}
               <li>
                 <a href="#/members" use:link
+                  aria-current={isActive('/members') ? 'page' : undefined}
                   class="flex items-center gap-2.5 px-2.5 py-2 rounded-panel text-[13px] transition-colors
                     {isActive('/members')
                       ? 'bg-c-accent/10 text-c-accent font-medium'
@@ -434,6 +438,7 @@
               </li>
               <li>
                 <a href="#/projects/settings" use:link
+                  aria-current={isActive('/projects/settings') ? 'page' : undefined}
                   class="flex items-center gap-2.5 px-2.5 py-2 rounded-panel text-[13px] transition-colors
                     {isActive('/projects/settings')
                       ? 'bg-c-accent/10 text-c-accent font-medium'
@@ -454,6 +459,7 @@
             {#if $currentUser?.is_admin}
             <li>
               <a href="#/settings" use:link
+                aria-current={isActive('/settings') ? 'page' : undefined}
                 class="flex items-center gap-2.5 px-2.5 py-2 rounded-panel text-[13px] transition-colors
                   {isActive('/settings')
                     ? 'bg-c-accent/10 text-c-accent font-medium'
@@ -480,6 +486,7 @@
             <ul class="space-y-0.5">
               <li>
                 <a href="#/admin/users" use:link
+                  aria-current={isActive('/admin') ? 'page' : undefined}
                   class="flex items-center gap-2.5 px-2.5 py-2 rounded-panel text-[13px] transition-colors
                     {isActive('/admin')
                       ? 'bg-c-accent/10 text-c-accent font-medium'

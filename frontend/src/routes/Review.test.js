@@ -355,6 +355,74 @@ describe('Review — source filter', () => {
   })
 })
 
+// BB-106: selected filters are announced (aria-pressed) and marked with a
+// check, so the state doesn't rest on the chip colour alone.
+function isMarked(button) {
+  return button.querySelector('[data-selected-mark]') !== null
+}
+
+describe('Review — selected state is not colour-only (BB-106)', () => {
+  beforeEach(() => {
+    getModelThreats.mockResolvedValue([
+      threat({ id: 't1', name: 'Tamper one', stride_category: 'Tampering', source: 'llm' }),
+      threat({ id: 't2', name: 'Spoof one', stride_category: 'Spoofing', status: 'approved', source: 'rule_engine' }),
+    ])
+  })
+
+  it('marks only the active status filter', async () => {
+    render(Review, { props: { params: { id: 'm1' } } })
+    await waitFor(() => expect(screen.getByText('Tamper one')).toBeInTheDocument())
+    const all = screen.getByRole('button', { name: /^all/ })
+    const approved = screen.getByRole('button', { name: /^approved/ })
+    expect(all).toHaveAttribute('aria-pressed', 'true')
+    expect(isMarked(all)).toBe(true)
+    expect(approved).toHaveAttribute('aria-pressed', 'false')
+    expect(isMarked(approved)).toBe(false)
+
+    await fireEvent.click(approved)
+    expect(approved).toHaveAttribute('aria-pressed', 'true')
+    expect(isMarked(approved)).toBe(true)
+    expect(all).toHaveAttribute('aria-pressed', 'false')
+    expect(isMarked(all)).toBe(false)
+  })
+
+  it('marks each selected category chip and clears the mark on deselect', async () => {
+    render(Review, { props: { params: { id: 'm1' } } })
+    await waitFor(() => expect(screen.getByText('Tamper one')).toBeInTheDocument())
+    await openFilters()
+    const tampering = screen.getByRole('button', { name: 'Tampering' })
+    const spoofing = screen.getByRole('button', { name: 'Spoofing' })
+    expect(tampering).toHaveAttribute('aria-pressed', 'false')
+
+    await fireEvent.click(tampering)
+    await fireEvent.click(spoofing)
+    expect(tampering).toHaveAttribute('aria-pressed', 'true')
+    expect(isMarked(tampering)).toBe(true)
+    expect(spoofing).toHaveAttribute('aria-pressed', 'true')
+    expect(isMarked(spoofing)).toBe(true)
+
+    await fireEvent.click(tampering)
+    expect(tampering).toHaveAttribute('aria-pressed', 'false')
+    expect(isMarked(tampering)).toBe(false)
+  })
+
+  it('marks only the chosen source', async () => {
+    render(Review, { props: { params: { id: 'm1' } } })
+    await waitFor(() => expect(screen.getByText('Tamper one')).toBeInTheDocument())
+    await openFilters()
+    const llm = screen.getByRole('button', { name: 'LLM' })
+    const allSources = screen.getByRole('button', { name: 'All' })
+    expect(allSources).toHaveAttribute('aria-pressed', 'true')
+    expect(isMarked(allSources)).toBe(true)
+
+    await fireEvent.click(llm)
+    expect(llm).toHaveAttribute('aria-pressed', 'true')
+    expect(isMarked(llm)).toBe(true)
+    expect(allSources).toHaveAttribute('aria-pressed', 'false')
+    expect(isMarked(allSources)).toBe(false)
+  })
+})
+
 describe('Review — DREAD and confidence ranges', () => {
   it('filters out threats whose DREAD score falls outside the range', async () => {
     getModelThreats.mockResolvedValue([

@@ -3,6 +3,7 @@
   import { link, querystring } from 'svelte-spa-router'
   import { getModel, listModels, compareModels, listModelVersions, compareVersions } from '../lib/api.js'
   import { notify } from '../lib/stores.js'
+  import CheckMark from '../components/CheckMark.svelte'
   import { versionLabel, parseVersionNumber } from '../lib/versions.js'
 
   /** @type {{ id: string }} */
@@ -212,14 +213,16 @@
       <button type="button" aria-pressed={mode === 'version'} on:click={() => setMode('version')}
         disabled={loading || versions.length === 0}
         title={versions.length === 0 && !loading ? 'This model has no saved versions yet' : undefined}
-        class="px-3 py-1 rounded text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed
+        class="inline-flex items-center gap-1 px-3 py-1 rounded text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed
           {mode === 'version' ? 'bg-c-accent/15 text-c-accent' : 'text-c-muted hover:text-c-text'}">
+        {#if mode === 'version'}<CheckMark />{/if}
         An earlier version of this model
       </button>
       <button type="button" aria-pressed={mode === 'model'} on:click={() => setMode('model')}
         disabled={loading}
-        class="px-3 py-1 rounded text-xs font-medium transition-colors
+        class="inline-flex items-center gap-1 px-3 py-1 rounded text-xs font-medium transition-colors
           {mode === 'model' ? 'bg-c-accent/15 text-c-accent' : 'text-c-muted hover:text-c-text'}">
+        {#if mode === 'model'}<CheckMark />{/if}
         Another model
       </button>
     </div>
@@ -352,16 +355,19 @@
     {/if}
 
     <!-- Filter tabs -->
-    <div class="flex gap-1.5 flex-wrap">
+    <div class="flex gap-1.5 flex-wrap" role="group" aria-label="Filter by change">
       {#each FILTERS as f}
         {@const count = f.key === 'all' ? diffResult.threats.length : s[f.key] ?? 0}
         <button
-          class="px-3 py-1.5 rounded-pill text-xs font-medium transition-colors
+          type="button"
+          aria-pressed={filter === f.key}
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-pill text-xs font-medium transition-colors
             {filter === f.key
               ? 'bg-c-accent text-c-bg'
               : 'bg-c-panel border border-c-border text-c-muted hover:text-c-text'}"
           on:click={() => filter = f.key}
         >
+          {#if filter === f.key}<CheckMark />{/if}
           {f.label}
           <span class="ml-1 font-mono opacity-70">{count}</span>
         </button>
@@ -386,7 +392,7 @@
               {entry.status === 'added'     ? 'bg-c-green/10 text-c-green' :
                entry.status === 'removed'   ? 'bg-c-critical/10 text-c-critical' :
                entry.status === 'changed'   ? 'bg-c-high/10 text-c-high' :
-                                              'bg-c-faint/10 text-c-faint'}">
+                                              'bg-c-well text-c-faint'}">
               {cfg.symbol}
             </div>
 
