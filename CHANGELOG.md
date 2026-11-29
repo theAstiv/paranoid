@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Local CodeQL check** (contributors) — `scripts/codeql_check.py` runs GitHub's CodeQL default-setup suites (python, javascript-typescript, actions) with a pinned CodeQL 2.27.4 bundle and reports only the alerts a branch adds over its merge-base with `origin/main`, so a new alert is caught before the PR's "CodeQL" check fails. An opt-in pre-push hook (`python scripts/install_hooks.py`) runs it when a push publishes a new branch, or on every source-changing push with `PARANOID_CODEQL_ON=always`; `SKIP_CODEQL=1` bypasses it. See CONTRIBUTING.md
+
 ### Changed
 
 - **Run state and events live in the database** (KL-10 narrowed, BB-72) — a pipeline run or context extraction is a row in the new `live_runs` table (migrations 0019 and 0020) with its events in `live_run_events`. Deleting a model with a run in progress returns 409. Starting a second run of a model is refused by a partial unique index, so two simultaneous `POST /run` give one 202 and one 409. `GET /api/models/{id}/run/events?after=<seq>` resumes from the last event (each event carries an SSE `id:`) and, once the run has ended, replays it with its final status instead of returning 404. The UI re-attaches once after a dropped connection. A run whose heartbeat stopped for 45 s is marked interrupted with a final "the server stopped" event and its model failed, at startup, every 30 s and when the model is run again; a run of another live server on the same database is left alone. The Results page shows why a failed run failed, and no longer labels a lost run "Complete". `GET /api/models/{id}` returns `active_run` and `last_run_failure`. One worker is still required: see KL-10

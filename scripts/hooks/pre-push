@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# pre-push: block a push that adds CodeQL alerts over origin/main.
+#
+# Install:  python scripts/install_hooks.py      (remove: --uninstall)
+# Bypass:   SKIP_CODEQL=1 git push
+# When:     PARANOID_CODEQL_ON=publish (default) scans only when a push creates
+#           a branch on the remote; =always scans any push that changes source.
+#
+# scripts/codeql_check.py exits 0 (clean), 1 (new alerts: block) or 2 (tool
+# error: warn, let the push through).
+
+if [ "${SKIP_CODEQL:-}" = "1" ]; then
+    echo "codeql: SKIP_CODEQL=1, skipping the CodeQL check" >&2
+    exit 0
+fi
+
+REPO_ROOT=$(git rev-parse --show-toplevel) || exit 0
+SCRIPT="$REPO_ROOT/scripts/codeql_check.py"
+if [ ! -f "$SCRIPT" ]; then
+    echo "codeql: $SCRIPT not found on this checkout; skipping" >&2
+    exit 0
+fi
+
+if command -v python3 >/dev/null 2>&1 && python3 -c "import sys; sys.exit(sys.version_info < (3, 12))" 2>/dev/null; then
+    PYTHON=python3
+elif command -v python >/dev/null 2>&1; then
+    PYTHON=python
+else
+    echo "codeql: warning: no Python found; pushing without the CodeQL check" >&2
+    exit 0
+fi
+
+# pre-push's stdin (one line per ref) goes straight to the script.
+"$PYTHON" "$SCRIPT" --pre-push
+status=$?
+
+case $status in
+    0) exit 0 ;;
+    1)
+        echo "" >&2
+        echo "codeql: push blocked: the alerts above are new over origin/main." >&2
+        echo "codeql: fix them, or push anyway with SKIP_CODEQL=1 git push" >&2
+        exit 1
+        ;;
+    *)
+        echo "codeql: warning: the CodeQL check failed to run (exit $status); pushing anyway" >&2
+        exit 0
+        ;;
+esac
