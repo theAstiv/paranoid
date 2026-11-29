@@ -4,6 +4,8 @@ Each rule has a case that fires and a neighbouring near-miss that must stay
 quiet, so loosening or breaking a pattern fails a test either way.
 """
 
+import time
+
 import pytest
 
 from backend.models.api import Contradiction, ContradictionSide
@@ -198,6 +200,25 @@ def test_mermaid_labels_parses_shapes_and_skips_edge_labels():
 def test_mermaid_labels_reads_sequence_participants():
     src = "sequenceDiagram\n  participant U as Browser\n  actor Admin\n  U->>Admin: hello"
     assert _mermaid_labels(src) == ["Browser", "Admin"]
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "graph TD\n" + "A" * 50_000,
+        "graph TD\nA[" + " " * 50_000,
+        "graph TD\na[" + "<" * 50_000 + "]",
+        "sequenceDiagram\nactor ! as " + " " * 50_000 + "x",
+        "sequenceDiagram\nactor !" + " " * 50_000 + "x",
+    ],
+    ids=["long-id", "open-shape-spaces", "many-lt", "participant-as-spaces", "participant-spaces"],
+)
+def test_mermaid_labels_runs_in_linear_time_on_hostile_input(src):
+    # CodeQL py/polynomial-redos: these inputs took seconds to minutes with the
+    # old patterns; linear patterns finish in milliseconds.
+    started = time.perf_counter()
+    _mermaid_labels(src)
+    assert time.perf_counter() - started < 1.0
 
 
 def test_mermaid_labels_ignores_other_diagram_types():

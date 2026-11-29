@@ -228,20 +228,43 @@ def _data_store_mismatches(sources: dict[ContradictionSource, list[str]]) -> lis
 
 # ── Mermaid node labels ───────────────────────────────────────────────────────
 
+# Every pattern below runs on user-supplied diagram text, so each is written to
+# match in linear time (CodeQL py/polynomial-redos): no two adjacent quantifiers
+# can match the same character, and the node id and its shape are matched in
+# two anchored steps instead of one pattern retried at every offset.
 _EDGE_LABEL = re.compile(r"\|[^|\n]*\|")
-_NODE = re.compile(
-    r"(?<![\w-])[A-Za-z_][\w-]*\s*"
+_WORD = re.compile(r"[\w-]+")
+_NODE_SHAPE = re.compile(
+    r"[ \t]*"
     r"(?:\[\[|\[\(|\(\(|\(\[|\[/|\[\\|\{\{|\[|\(|\{|>)"
-    r"\s*\"?([^\"\[\](){}\n|]+?)\"?\s*"
-    r"(?:\]\]|\)\]|\)\)|\]\)|/\]|\\\]|\}\}|\]|\)|\})"
+    r"([^\[\](){}\n|]+)"
+    r"(?:\]\]|\)\]|\)\)|\]\)|\]|\)|\})"
 )
-_PARTICIPANT = re.compile(r"^\s*(?:participant|actor)\s+(\S+)(?:\s+as\s+(.+?))?\s*$", re.I)
+_PARTICIPANT = re.compile(r"(?:participant|actor)\s+(\S+)(?:\s+as\s+(\S.*))?", re.I)
 _SKIP_LINE = re.compile(
     r"^\s*(?:%%|classDef\b|class\b|style\b|linkStyle\b|click\b|subgraph\b|end\b|direction\b|note\b)",
     re.I,
 )
-_LABEL_NOISE = re.compile(r"<[^>]+>|fa:fa-[\w-]+")
+_LABEL_NOISE = re.compile(r"<[^<>]+>|fa:fa-[\w-]+")
+# Quotes and whitespace around a label, and the slashes of [/…/] and [\…\] shapes.
+_LABEL_STRIP = "\"' /\\"
 _STOPWORDS = frozenset({"the", "and", "for", "from", "with", "via", "into", "our"})
+
+
+def _flowchart_labels(line: str) -> list[str]:
+    """Labels of the nodes declared on one flowchart line, e.g. ``a[Web App]``."""
+    labels: list[str] = []
+    pos = 0
+    while (word := _WORD.search(line, pos)) is not None:
+        pos = word.end()
+        if not (word.group()[0].isalpha() or word.group()[0] == "_"):
+            continue
+        shape = _NODE_SHAPE.match(line, pos)
+        if shape is not None:
+            labels.append(shape.group(1))
+            # Skip the label so its words aren't read as node ids.
+            pos = shape.end()
+    return labels
 
 
 def _mermaid_labels(source: str) -> list[str]:
@@ -258,17 +281,16 @@ def _mermaid_labels(source: str) -> list[str]:
         for line in lines[1:]:
             if _SKIP_LINE.match(line):
                 continue
-            for m in _NODE.finditer(_EDGE_LABEL.sub(" ", line)):
-                labels.append(m.group(1))
+            labels.extend(_flowchart_labels(_EDGE_LABEL.sub(" ", line)))
     elif header.startswith("sequencediagram"):
         for line in lines[1:]:
-            m = _PARTICIPANT.match(line)
+            m = _PARTICIPANT.fullmatch(line.strip())
             if m:
                 labels.append(m.group(2) or m.group(1))
     cleaned: list[str] = []
     seen: set[str] = set()
     for raw in labels:
-        label = " ".join(_LABEL_NOISE.sub(" ", raw).split()).strip("\"' ")
+        label = " ".join(_LABEL_NOISE.sub(" ", raw).split()).strip(_LABEL_STRIP)
         if len(label) < 2 or label.lower() in seen:
             continue
         seen.add(label.lower())
