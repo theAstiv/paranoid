@@ -1,14 +1,26 @@
-"""Tests for `paranoid models delete` and `paranoid models prune` CLI commands.
+"""Tests for `paranoid models delete`, `prune` and `review` CLI commands.
 
-Covers _delete_model_async and _prune_models_async directly (no Click runner needed).
+Covers the *_async helpers directly; the option choices (BB-118) are checked on
+the Click commands.
 """
 
+import click
 import pytest
+from click.testing import CliRunner
 
-from backend.db import crud
+import cli.commands.models as models_command
+from backend.db import crud, crud_live_runs
 from backend.db.connection import db
-from cli.commands.models import _delete_model_async, _prune_models_async
+from backend.models.enums import ModelStatus, ThreatOrigin, ThreatStatus
+from cli.commands.models import (
+    _delete_model_async,
+    _prune_models_async,
+    _review_threats_async,
+    prune_models,
+    review_threats,
+)
 from cli.errors import CLIError
+from cli.main import cli
 
 
 # ---------------------------------------------------------------------------
@@ -245,3 +257,128 @@ async def test_find_threat_models_for_prune_status_filter(test_db) -> None:
     results = await crud.find_threat_models_for_prune(status="failed")
     assert len(results) == 1
     assert results[0]["title"] == "Bad"
+
+
+# ---------------------------------------------------------------------------
+# BB-118: every status / source is selectable
+# ---------------------------------------------------------------------------
+
+
+def _choices(command: click.Command, name: str) -> list[str]:
+    param = next(p for p in command.params if p.name == name)
+    return list(param.type.choices)
+
+
+def test_prune_status_choices_are_every_model_status() -> None:
+    assert _choices(prune_models, "status") == [s.value for s in ModelStatus]
+
+
+def test_review_choices_are_every_threat_status_and_origin() -> None:
+    assert _choices(review_threats, "status") == [s.value for s in ThreatStatus]
+    assert _choices(review_threats, "source_filter") == [o.value for o in ThreatOrigin]
+    assert "dependency" in _choices(review_threats, "source_filter")
+
+
+@pytest.mark.parametrize("status", [s.value for s in ModelStatus])
+def test_the_cli_accepts_every_model_status_for_prune(status, monkeypatch) -> None:
+    seen = {}
+
+    async def fake_prune(**kwargs):
+        seen.update(kwargs)
+
+    monkeypatch.setattr(models_command, "_prune_models_async", fake_prune)
+    result = CliRunner().invoke(cli, ["models", "prune", "--status", status, "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert seen["status"] == status
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [s.value for s in ModelStatus])
+async def test_prune_deletes_a_model_of_every_status(test_db, status) -> None:
+    target = await _make_model("Target", status=status)
+    other_status = next(s.value for s in ModelStatus if s.value != status)
+    other = await _make_model("Other", status=other_status)
+
+    await _prune_models_async(older_than_days=None, status=status, yes=True)
+
+    assert await crud.get_threat_model(target) is None
+    assert await crud.get_threat_model(other) is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("origin", [o.value for o in ThreatOrigin])
+async def test_review_updates_only_threats_of_the_chosen_source(test_db, origin) -> None:
+    model_id = await _make_model()
+    ids = {}
+    for o in ThreatOrigin:
+        ids[o.value] = await crud.create_threat(
+            model_id=model_id,
+            name=f"Threat from {o.value}",
+            description="An attacker exploits unparameterized queries to read data.",
+            target="Database",
+            impact="Data breach",
+            likelihood="High",
+            mitigations=["[P] Use parameterized queries"],
+            stride_category="Tampering",
+            source=o.value,
+        )
+
+    await _review_threats_async(
+        model_id=model_id, status="approved", source_filter=origin, yes=True
+    )
+
+    statuses = {t["source"]: t["status"] for t in await crud.list_threats(model_id)}
+    assert statuses[origin] == "approved"
+    assert all(s == "pending" for src, s in statuses.items() if src != origin)
+
+
+# ---------------------------------------------------------------------------
+# A model with a run in progress is never deleted
+# ---------------------------------------------------------------------------
+
+
+async def _start_run(model_id: str) -> None:
+    """A 'running' live_runs row, as the server writes for a run (any process)."""
+    await crud.update_threat_model_status(model_id, ModelStatus.IN_PROGRESS.value)
+    assert await crud_live_runs.claim_run("model", model_id, "run") is not None
+
+
+@pytest.mark.asyncio
+async def test_prune_in_progress_skips_a_live_run_but_deletes_a_crashed_one(
+    test_db, capsys
+) -> None:
+    live = await _make_model("Live")
+    await _start_run(live)
+    crashed = await _make_model("Crashed", status=ModelStatus.IN_PROGRESS.value)
+
+    await _prune_models_async(older_than_days=None, status="in_progress", yes=True)
+
+    assert await crud.get_threat_model(live) is not None
+    assert await crud.get_threat_model(crashed) is None
+    out = capsys.readouterr().out
+    assert "1 model(s) will be deleted" in out
+    assert "(run in progress, skipped)" in out
+
+
+@pytest.mark.asyncio
+async def test_prune_with_only_live_runs_deletes_nothing(test_db, capsys) -> None:
+    live = await _make_model("Live")
+    await _start_run(live)
+
+    await _prune_models_async(older_than_days=None, status="in_progress", yes=True)
+
+    assert await crud.get_threat_model(live) is not None
+    assert "nothing to delete" in capsys.readouterr().out
+
+
+@pytest.mark.asyncio
+async def test_delete_refuses_a_model_with_a_live_run(test_db) -> None:
+    live = await _make_model("Live")
+    await _start_run(live)
+
+    with pytest.raises(SystemExit) as info:
+        await _delete_model_async(model_id=live, yes=True)
+
+    assert info.value.code == 1
+    assert await crud.get_threat_model(live) is not None

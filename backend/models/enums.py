@@ -82,6 +82,25 @@ class ThreatStatus(str, Enum):
     MITIGATED = "mitigated"
 
 
+# A mitigated threat is still a real one: approved and mitigated threats stay in
+# the RAG corpus (BB-130), and a re-run that carries either status re-embeds it.
+CONFIRMED_THREAT_STATUSES = frozenset({ThreatStatus.APPROVED.value, ThreatStatus.MITIGATED.value})
+
+
+class ThreatOrigin(str, Enum):
+    """What produced a threat: the values `Threat.source` takes.
+
+    `Threat.source` stays a plain str (it is hidden from providers and set only
+    by trusted code); this lists the values that code sets, for filters such
+    as `paranoid models review --source`.
+    """
+
+    LLM = "llm"
+    RULE_ENGINE = "rule_engine"
+    DEPENDENCY = "dependency"
+    SEEDED = "seeded"
+
+
 class ModelStatus(str, Enum):
     """Status of threat modeling runs."""
 

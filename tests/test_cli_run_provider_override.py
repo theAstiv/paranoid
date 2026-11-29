@@ -11,8 +11,9 @@ import json
 import pytest
 
 from cli import context
-from cli.commands.run import _get_config_supplement, _load_merged_settings
+from cli.commands.run import _load_merged_settings
 from cli.errors import ConfigurationError
+from cli.settings_sources import config_supplement
 
 
 _ENV = (
@@ -105,7 +106,7 @@ def test_the_same_provider_keeps_the_configured_model(isolated):
 
 
 def test_bedrock_without_a_model_leaves_it_empty_for_the_run_to_reject():
-    supplement = _get_config_supplement(None, {"default_provider": "anthropic"}, "bedrock")
+    supplement = config_supplement(None, {"default_provider": "anthropic"}, "bedrock")
 
     assert supplement["default_provider"] == "bedrock"
     assert supplement["default_model"] == ""

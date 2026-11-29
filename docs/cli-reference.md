@@ -173,16 +173,18 @@ paranoid models prune [--older-than DAYS] [--status STATUS] [-y]
 | Flag | Description |
 |------|-------------|
 | `--older-than DAYS` | Delete models created more than DAYS days ago (minimum 1) |
-| `--status` | Filter by status: `pending`, `completed`, `failed` |
+| `--status` | Filter by status: `pending`, `in_progress`, `completed`, `failed`, `in_review`, `approved`, `archived` |
 | `-y`, `--yes` | Skip confirmation |
+
+A model with a run in progress (a running row in `live_runs`, written by the server that runs it) is never deleted: the preview marks it "run in progress, skipped", and the delete itself re-checks, so a run that starts after the preview is safe too. `--status in_progress` therefore only deletes models whose run is no longer running, such as one left behind by a crashed server. `paranoid models delete` refuses such a model the same way (exit code 1).
 
 ### `paranoid models review`
 
 ```bash
-paranoid models review <model-id> --status <status> [--source llm|rule_engine] [-y]
+paranoid models review <model-id> --status <status> [--source llm|rule_engine|dependency|seeded] [-y]
 ```
 
-Set every matching threat's status (`approved`, `rejected`, `pending`, `mitigated`), optionally only threats from one source. Answering "n" at the prompt cancels with exit code 0.
+Set every matching threat's status (`approved`, `rejected`, `pending`, `mitigated`), optionally only threats from one source: `llm`, `rule_engine`, `dependency` (the dependency capability engine) or `seeded` (`run --seeded-threats`). Answering "n" at the prompt cancels with exit code 0.
 
 ### `paranoid models versions`
 
@@ -206,7 +208,7 @@ Compare two versions of a model: threats added, removed or changed, and assets, 
 
 ### `paranoid config init`
 
-Interactive wizard — sets provider, API key, model, and default iterations. Stores config at `~/.paranoid/config.json`.
+Interactive wizard — sets provider, API key, model, and default iterations. Stores config at `~/.paranoid/config.json`. If an environment variable or `.env` already sets one of the saved values to something else, the wizard warns that the saved value won't be used.
 
 ```bash
 paranoid config init           # first-time setup
@@ -215,7 +217,18 @@ paranoid config init --force   # overwrite existing config
 
 ### `paranoid config show`
 
-Display current configuration (provider, model, iterations).
+```bash
+paranoid config show [--json]
+```
+
+Shows the settings `paranoid run` uses (provider, model, iterations, API keys, Ollama base URL, AWS region and profile), each with its source, resolved exactly as `run` resolves them:
+
+1. `env`: an environment variable
+2. `.env`: the `.env` file in the current directory
+3. `config.json`: `~/.paranoid/config.json`, which only fills a setting the two above left at its built-in default (for an API key: left empty, and only the default provider's key)
+4. `default`: the built-in default
+
+So an environment or `.env` value equal to the built-in default (say `DEFAULT_ITERATIONS=3`) does not override the config file. `--provider`, `--model` and `-n` override all of these for one run. API keys show only `set` / `not set` and their source, never any part of the value. `--json` prints `{"settings": {<field>: {"value"|"set": …, "source": …}}, "precedence": […], "config_file": {…}}`.
 
 ---
 
