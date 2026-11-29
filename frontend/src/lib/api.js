@@ -272,6 +272,43 @@ export function compareModels(headId, baseId, threshold = 0.75) {
   return request('GET', `/models/${headId}/diff?base_id=${encodeURIComponent(baseId)}&threshold=${threshold}`)
 }
 
+// ── Model versions (read-only snapshots, Phase 2 A4/A5) ───────────────────────
+
+/**
+ * The model's versions, newest first: `{ id, number, kind, run_id, threat_count, created_by, created_at }`.
+ * @param {string} id
+ */
+export function listModelVersions(id) {
+  return request('GET', `/models/${id}/versions`)
+}
+
+/**
+ * One version's metadata plus its `snapshot` (threats, assets, flows,
+ * trust_boundaries, gap_summaries, code_summary, usage_summary, run_config, …).
+ * @param {string} id
+ * @param {number} number
+ */
+export function getModelVersion(id, number) {
+  return request('GET', `/models/${id}/versions/${encodeURIComponent(number)}`)
+}
+
+/**
+ * Diff two versions of one model: `{ summary, threats, context }`. `headVersion`
+ * is a number or 'current' (the live tables; 409 while a run is in progress).
+ * @param {string} id
+ * @param {number} baseVersion
+ * @param {number|'current'} [headVersion='current']
+ * @param {number} [threshold=0.75]
+ */
+export function compareVersions(id, baseVersion, headVersion = 'current', threshold = 0.75) {
+  const query = new URLSearchParams({
+    base_version: String(baseVersion),
+    head_version: String(headVersion),
+    threshold: String(threshold),
+  })
+  return request('GET', `/models/${id}/diff?${query}`)
+}
+
 // ── Pipeline SSE ──────────────────────────────────────────────────────────────
 
 /**

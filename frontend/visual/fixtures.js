@@ -184,6 +184,30 @@ const MAESTRO_COVERAGE = {
     'AutoML', 'Fairness'].map((category) => ({ category, status: 'not_assessed', threats: 0 })),
 }
 
+// Two run versions (A5's picker and "What changed" card): v2 is the latest run,
+// one threat added and one rescored since v1.
+const VERSIONS = [
+  { id: 'v-2', model_id: MODEL_ID, number: 2, kind: 'run', run_id: 'r-2', threat_count: THREATS.length, created_by: 'u-admin', created_at: UPDATED },
+  { id: 'v-1', model_id: MODEL_ID, number: 1, kind: 'run', run_id: 'r-1', threat_count: THREATS.length - 1, created_by: 'u-admin', created_at: CREATED },
+]
+
+const VERSION_DIFF = {
+  model_id: MODEL_ID,
+  base_version: 1,
+  head_version: 2,
+  summary: { base_count: THREATS.length - 1, head_count: THREATS.length, added: 1, removed: 0, changed: 1, unchanged: THREATS.length - 2 },
+  threats: THREATS.map((t, i) => {
+    if (i === THREATS.length - 1) return { status: 'added', head: t, base: null }
+    if (i === 0) return { status: 'changed', head: t, base: { ...t, dread_score: t.dread_score - 1 } }
+    return { status: 'unchanged', head: t, base: t }
+  }),
+  context: {
+    assets: { added: [], removed: [], renamed: [], changed: [], unchanged: ASSETS.length },
+    flows: { added: [FLOWS[2]], removed: [], renamed: [], changed: [], unchanged: FLOWS.length - 1 },
+    trust_boundaries: { added: [], removed: [], renamed: [], changed: [], unchanged: BOUNDARIES.length },
+  },
+}
+
 const model = (suffix) => new RegExp(`^/api/models/${MODEL_ID}${suffix}$`)
 
 // [method, exact path or RegExp, body]
@@ -206,6 +230,8 @@ const ROUTES = [
   ['GET', model('/dependencies'), []],
   ['GET', model('/diagrams'), []],
   ['GET', model('/maestro-coverage'), MAESTRO_COVERAGE],
+  ['GET', model('/versions'), VERSIONS],
+  ['GET', model('/diff'), VERSION_DIFF],
 ]
 
 /**

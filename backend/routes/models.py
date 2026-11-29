@@ -35,6 +35,8 @@ from backend.db import (
     crud_live_runs,
     crud_projects,
     kept_context,
+    review_carry,
+    vectors,
     versions,
 )
 from backend.db.component_links import (
@@ -100,6 +102,7 @@ from backend.routes._helpers import (
     build_fast_provider,
     build_provider_from_record,
     model_assignee_ids,
+    plural,
     resolve_provider,
 )
 from backend.scoring.cvss31 import to_vector_string
@@ -790,6 +793,10 @@ async def _persist_pipeline_event(
     (backend/db/versions.py), of version_kind, in the same transaction as the
     threats: a run whose threats fail to commit leaves no version, and a
     failed run never reaches here (its COMPLETE is not "completed").
+
+    A run's COMPLETE also carries the review decisions of the version it
+    replaces (backend/db/review_carry.py) and adds ``carried_review`` to the
+    event's data.
     """
     if not event.data or event.status != "completed" or event.data.get("seeded"):
         return
@@ -893,16 +900,27 @@ async def _persist_pipeline_event(
                 usage_summary=event.data.get("usage"),
             )
 
+        # A run carries the review decisions of the version it replaces (A6).
+        # Matched before the transaction: it embeds every threat.
+        new_threats = list(threats_list.threats) if has_threats else []
+        carry_plan = (
+            await review_carry.try_plan_carry(model_id, new_threats)
+            if version_kind == "run"
+            else None
+        )
+        carried: review_carry.CarryResult | None = None
+        new_ids: dict[int, str] = {}
+
         # One transaction for the whole list: it was a commit (an fsync) per
-        # threat while the SSE stream waited (review P1). The version goes in
-        # the same one.
+        # threat while the SSE stream waited (review P1). The version and the
+        # carried decisions go in the same one.
         async with _batch("threats", model_id) as conn:
-            for threat in threats_list.threats if has_threats else []:
+            for index, threat in enumerate(new_threats):
                 try:
                     confidence = score_threat_confidence(threat, assets, flows, sys_description)
                     dread = threat.dread
                     cvss_vector = to_vector_string(threat.cvss) if threat.cvss else None
-                    await crud.create_threat(
+                    new_ids[index] = await crud.create_threat(
                         model_id=model_id,
                         name=threat.name,
                         description=threat.description,
@@ -944,6 +962,11 @@ async def _persist_pipeline_event(
                         getattr(threat, "name", "unknown"),
                         exc_info=True,
                     )
+            if carry_plan is not None:
+                # Before the version, so its snapshot holds the carried statuses.
+                carried = await review_carry.try_apply_carry(
+                    conn, model_id, carry_plan, new_ids, new_threats
+                )
             await versions.try_create_version(
                 model_id,
                 version_kind,
@@ -955,6 +978,15 @@ async def _persist_pipeline_event(
             )
         if has_threats:
             await try_link_model_components(model_id)
+        if carried is not None and carried.base_version is not None:
+            await review_carry.reindex_confirmed(model_id, carried)
+            # The event is yielded after this returns: followers see the count.
+            event.data["carried_review"] = carried.event_data()
+            if carried.decisions:
+                event.message = (
+                    f"{event.message} · carried {plural(carried.decisions, 'review decision')} "
+                    f"from v{carried.base_version}"
+                )
 
         dependency_context = event.data.get("dependency_context")
         if save_dependency_scans and dependency_context and hasattr(dependency_context, "packages"):
@@ -1209,12 +1241,23 @@ async def run_pipeline(
                         exc_info=True,
                     )
             keep_scans = reused_scans is not None
-            if seeded_assets is not None:
-                await crud.clear_model_threats(model_id, keep_dependency_scans=keep_scans)
-            else:
-                await crud.clear_model_data(
-                    model_id, preserve_user_edits=True, keep_dependency_scans=keep_scans
-                )
+            # The review state goes into the outgoing version in the clear's
+            # own transaction: the threats are never deleted without it (A6).
+            async with db.writer() as conn:
+                await review_carry.try_save_review_state(conn, model_id)
+                old_vectors = await vectors.model_vector_rowids(conn, model_id)
+                if seeded_assets is not None:
+                    await crud.clear_model_threats(
+                        model_id, keep_dependency_scans=keep_scans, conn=conn
+                    )
+                else:
+                    await crud.clear_model_data(
+                        model_id,
+                        preserve_user_edits=True,
+                        keep_dependency_scans=keep_scans,
+                        conn=conn,
+                    )
+            await review_carry.try_delete_vector_rows(model_id, old_vectors)
             await crud.update_threat_model_status(model_id, ModelStatus.IN_PROGRESS.value)
             # Persist assumptions unconditionally — clears stale data from prior runs
             await crud.update_threat_model(
@@ -1896,10 +1939,18 @@ async def extract_model_context(
                         if event.step in (PipelineStep.EXTRACT_FLOWS, PipelineStep.COMPLETE):
                             try:
                                 # Scans don't depend on the extraction; the next
-                                # Re-run reuses them.
-                                await crud.clear_model_data(
-                                    model_id, preserve_user_edits=True, keep_dependency_scans=True
-                                )
+                                # Re-run reuses them. The threats' review state
+                                # goes into their version first, as on a Re-run.
+                                async with db.writer() as conn:
+                                    await review_carry.try_save_review_state(conn, model_id)
+                                    old_vectors = await vectors.model_vector_rowids(conn, model_id)
+                                    await crud.clear_model_data(
+                                        model_id,
+                                        preserve_user_edits=True,
+                                        keep_dependency_scans=True,
+                                        conn=conn,
+                                    )
+                                await review_carry.try_delete_vector_rows(model_id, old_vectors)
                             except aiosqlite.Error:
                                 logger.exception(
                                     "Failed to clear generated context for model %s", model_id

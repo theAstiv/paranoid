@@ -4,9 +4,14 @@ import { tick } from 'svelte'
 import { get } from 'svelte/store'
 import Results from './Results.svelte'
 
-vi.mock('svelte-spa-router', () => ({
-  link: () => ({ destroy: () => {} }),
-}))
+vi.mock('svelte-spa-router', async () => {
+  const { writable } = await import('svelte/store')
+  return {
+    link: () => ({ destroy: () => {} }),
+    push: vi.fn(),
+    querystring: writable(''),
+  }
+})
 
 vi.mock('../lib/api.js', () => ({
   getModel: vi.fn(),
@@ -41,6 +46,9 @@ vi.mock('../lib/api.js', () => ({
   getMaestroCoverage: vi.fn().mockResolvedValue(null),
   listModelDiagrams: vi.fn().mockResolvedValue([]),
   getModelDiagram: vi.fn(),
+  listModelVersions: vi.fn().mockResolvedValue([]),
+  getModelVersion: vi.fn(),
+  compareVersions: vi.fn(),
 }))
 
 vi.mock('../lib/stores.js', async (importOriginal) => {
@@ -57,8 +65,9 @@ vi.mock('@mermaid-js/layout-elk', () => ({ default: [] }))
 import {
   getModel, updateModel, getModelAssets, getModelFlows, getModelTrustBoundaries, subscribeToRun,
   followRun, getModelDependencies, listModelDiagrams, getModelDiagram, getMaestroCoverage,
-  getActiveRun,
+  getActiveRun, listModelVersions, getModelVersion, compareVersions,
 } from '../lib/api.js'
+import { push, querystring } from 'svelte-spa-router'
 import {
   notify, currentModel, threats, pipelineEvents, pipelineRunning, abortRun, config, currentUser,
   currentProject,
@@ -93,6 +102,8 @@ beforeEach(() => {
   listModelDiagrams.mockResolvedValue([])
   getMaestroCoverage.mockResolvedValue(null)
   getActiveRun.mockResolvedValue({ active_run: null })
+  querystring.set('')
+  listModelVersions.mockResolvedValue([])
 })
 
 describe('Results — loading', () => {
@@ -708,6 +719,142 @@ describe('Results — status workflow actions', () => {
     await waitFor(() => expect(screen.getByText('pending')).toBeInTheDocument())
     expect(screen.queryByText('Send to review')).toBeNull()
     expect(screen.queryByText('Approve')).toBeNull()
+  })
+})
+
+describe('Results — versions (Phase 2 A5)', () => {
+  const now = Date.now()
+  const hoursAgo = (h) => new Date(now - h * 3600_000).toISOString()
+  const VERSIONS = [
+    { id: 'v3', number: 3, kind: 'run', run_id: 'r3', threat_count: 2, created_by: null, created_at: hoursAgo(2) },
+    { id: 'v2', number: 2, kind: 'extract', run_id: 'r2', threat_count: 0, created_by: null, created_at: hoursAgo(30) },
+  ]
+  const SNAPSHOT = {
+    threats: [
+      { id: 't-old', name: 'Old token replay', status: 'approved', stride_category: 'Spoofing', dread_score: 8.2, description: 'Replay', mitigations: [] },
+    ],
+    assets: [{ id: 'a-old', name: 'Legacy DB', type: 'Asset', description: '' }],
+    flows: [],
+    trust_boundaries: [],
+    gap_summaries: ['Missing repudiation coverage'],
+    code_summary: null,
+    usage_summary: null,
+  }
+  const DIFF = {
+    summary: { base_count: 3, head_count: 4, added: 2, removed: 1, changed: 1, unchanged: 0 },
+    threats: [],
+    context: {
+      assets: { added: [{}], removed: [], renamed: [{}], changed: [], unchanged: 2 },
+      flows: { added: [], removed: [{}], renamed: [], changed: [], unchanged: 1 },
+      trust_boundaries: { added: [], removed: [], renamed: [], changed: [], unchanged: 0 },
+    },
+  }
+
+  function asOwner() {
+    currentUser.set({ id: 'u1', is_admin: false })
+    currentProject.set({ id: 'p1', name: 'P', member_role: 'owner' })
+  }
+
+  beforeEach(() => {
+    listModelVersions.mockResolvedValue(VERSIONS)
+    compareVersions.mockResolvedValue(DIFF)
+    getModelVersion.mockResolvedValue({ ...VERSIONS[1], snapshot: SNAPSHOT })
+  })
+
+  it('lists the versions in the header picker, current selected, and puts a pick in the URL', async () => {
+    render(Results, { props: { params: { id: 'm1' } } })
+    const picker = await screen.findByTestId('version-picker')
+
+    const labels = within(picker).getAllByRole('option').map((o) => o.textContent.trim())
+    expect(labels).toEqual(['Current', 'v3 · run · 2h ago', 'v2 · extract · 1d ago'])
+    expect(picker.value).toBe('')
+
+    await fireEvent.change(picker, { target: { value: '2' } })
+    expect(push).toHaveBeenCalledWith('/models/m1?version=2')
+  })
+
+  it('renders ?version=N read-only from the snapshot, even for an owner', async () => {
+    asOwner()
+    querystring.set('version=2')
+    render(Results, { props: { params: { id: 'm1' } } })
+
+    await screen.findByText('Old token replay')
+    expect(getModelVersion).toHaveBeenCalledWith('m1', 2)
+    expect(screen.getByTestId('version-banner')).toHaveTextContent(/viewing v2 · extract · 1d ago, a read-only snapshot/)
+    expect(screen.getByTestId('version-picker').value).toBe('2')
+    expect(screen.getByText('Legacy DB')).toBeInTheDocument()
+    expect(screen.getByText('Missing repudiation coverage')).toBeInTheDocument()
+
+    for (const hidden of ['Re-run', 'Edit Context', 'Review Threats', 'Send to review', 'Discussion']) {
+      expect(screen.queryByText(hidden)).toBeNull()
+    }
+    expect(screen.queryByLabelText('Rename model')).toBeNull()
+    expect(screen.queryByLabelText('Add a comment')).toBeNull()
+    expect(screen.queryByTestId('version-delta')).toBeNull()
+    expect(within(screen.getByTestId('snapshot-context')).queryByText('Edit')).toBeNull()
+
+    await fireEvent.click(screen.getByText('Back to current'))
+    expect(push).toHaveBeenCalledWith('/models/m1')
+  })
+
+  it('goes back to the current, editable view when the URL drops ?version', async () => {
+    asOwner()
+    querystring.set('version=2')
+    render(Results, { props: { params: { id: 'm1' } } })
+    await screen.findByText('Old token replay')
+
+    querystring.set('')
+
+    await waitFor(() => expect(screen.getByText('Re-run')).toBeInTheDocument())
+    expect(screen.queryByTestId('version-banner')).toBeNull()
+    expect(screen.queryByText('Old token replay')).toBeNull()
+  })
+
+  it('says so when the version does not exist', async () => {
+    querystring.set('version=9')
+    getModelVersion.mockRejectedValue(Object.assign(new Error('Model has no version 9'), { status: 404 }))
+    render(Results, { props: { params: { id: 'm1' } } })
+
+    expect(await screen.findByText('This model has no version 9.')).toBeInTheDocument()
+    expect(screen.getByText('Back to current')).toBeInTheDocument()
+  })
+
+  it('shows what changed in the latest version since the one before, with links into the diff', async () => {
+    render(Results, { props: { params: { id: 'm1' } } })
+    const card = await screen.findByTestId('version-delta')
+
+    expect(compareVersions).toHaveBeenCalledWith('m1', 2, 3)
+    expect(card).toHaveTextContent('What changed in v3 since v2')
+    expect(within(card).getByTestId('delta-added')).toHaveTextContent('+2')
+    expect(within(card).getByTestId('delta-removed')).toHaveTextContent('−1')
+    expect(within(card).getByTestId('delta-changed')).toHaveTextContent('~1')
+    expect(within(card).getByTestId('delta-context')).toHaveTextContent('1 added · 1 removed · 1 renamed')
+    expect(within(card).getByTestId('delta-added').getAttribute('href'))
+      .toBe('/models/m1/diff?base_version=2&head_version=3&filter=added')
+    expect(within(card).getByText('Open the diff →').getAttribute('href'))
+      .toBe('/models/m1/diff?base_version=2&head_version=3')
+    // A6 fills this slot in; until then it stays hidden.
+    expect(within(card).queryByTestId('delta-carried')).toBeNull()
+  })
+
+  it('shows no delta card for a model with a single version', async () => {
+    listModelVersions.mockResolvedValue([VERSIONS[0]])
+    render(Results, { props: { params: { id: 'm1' } } })
+    await screen.findByTestId('version-picker')
+    await tick()
+
+    expect(compareVersions).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('version-delta')).toBeNull()
+  })
+
+  it('works without versions when the list fails to load', async () => {
+    listModelVersions.mockRejectedValue(new Error('boom'))
+    render(Results, { props: { params: { id: 'm1' } } })
+    await screen.findByText('Payments Service')
+    await tick()
+
+    expect(screen.queryByTestId('version-picker')).toBeNull()
+    expect(notify).not.toHaveBeenCalled()
   })
 })
 

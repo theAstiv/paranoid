@@ -4,6 +4,7 @@ Provides commands to initialize and view CLI configuration.
 """
 
 import copy
+import json
 
 import click
 
@@ -18,6 +19,20 @@ from cli.context import (
     save_config,
 )
 from cli.errors import CLIError
+from cli.settings_sources import resolve_sources
+
+
+_LABELS = {
+    "default_provider": "Provider",
+    "default_model": "Model",
+    "default_iterations": "Iterations",
+    "anthropic_api_key": "Anthropic API key",
+    "openai_api_key": "OpenAI API key",
+    "ollama_base_url": "Ollama base URL",
+    "aws_region": "AWS region",
+    "aws_profile": "AWS profile",
+}
+SHOWN_FIELDS = tuple(_LABELS)
 
 
 @click.group()
@@ -196,6 +211,7 @@ def init(force: bool) -> None:
         click.secho("=" * 80, fg="white")
         click.secho("✓ Configuration saved successfully", fg="green", bold=True)
         click.echo(f"Config file: {CONFIG_FILE}")
+        _warn_about_overrides(config)
         click.echo()
         click.echo("You can now run threat modeling:")
         click.echo("  paranoid run system.md")
@@ -219,85 +235,114 @@ def init(force: bool) -> None:
         raise SystemExit(1) from e
 
 
-@config.command()
-def show() -> None:
-    """Display current configuration.
+def _warn_about_overrides(config: dict) -> None:
+    """Warn when env or `.env` overrides a value the wizard just saved.
 
-    Shows configured providers, API keys (masked), models, and default settings.
+    `paranoid run` reads env and `.env` before config.json, so such a value
+    would silently not be used.
+    """
+    provider = config["default_provider"]
+    saved = {
+        "default_provider": provider,
+        "default_model": config.get("default_model"),
+        "default_iterations": config.get("default_iterations"),
+    }
+    provider_field = {
+        "anthropic": "anthropic_api_key",
+        "openai": "openai_api_key",
+        "ollama": "ollama_base_url",
+    }[provider]
+    saved[provider_field] = config["providers"][provider].get(
+        "base_url" if provider == "ollama" else "api_key"
+    )
+    try:
+        resolved = resolve_sources(tuple(saved))
+    except CLIError:
+        return  # `config show` reports why settings don't load
+    overridden = [
+        r
+        for r in resolved
+        if r.source in ("env", ".env") and (r.secret or r.value != saved[r.field])
+    ]
+    if not overridden:
+        return
+    click.echo()
+    click.secho("Warning: these saved values are overridden and won't be used:", fg="yellow")
+    for r in overridden:
+        click.secho(f"  {_LABELS[r.field]}: {r.field.upper()} from {r.source} wins", fg="yellow")
+    click.echo("Remove them from the environment / .env, or see: paranoid config show")
+
+
+@config.command()
+@click.option("--json", "as_json", is_flag=True, default=False, help="Output as JSON")
+def show(as_json: bool) -> None:
+    """Display the settings `paranoid run` uses, and where each comes from.
+
+    Each setting's source is env (an environment variable), .env (in the
+    current directory), config.json (~/.paranoid/config.json) or default.
+    API keys show only whether they're set, never their value.
 
     Examples:
 
         \b
         paranoid config show
+        paranoid config show --json
     """
     try:
-        if not config_exists():
-            click.echo()
-            click.secho("No configuration found", fg="yellow")
-            click.echo(f"Config file: {CONFIG_FILE}")
-            click.echo()
-            click.echo("Run the setup wizard to configure:")
-            click.echo("  paranoid config init")
-            click.echo()
-            return
+        resolved = resolve_sources(SHOWN_FIELDS)
+        config = load_config() if config_exists() else None
+        provider_models = {
+            name: section.get("model")
+            for name, section in (config or {}).get("providers", {}).items()
+            if section.get("model")
+        }
 
-        config = load_config()
+        if as_json:
+            settings_out: dict[str, dict] = {}
+            for r in resolved:
+                key = "set" if r.secret else "value"
+                settings_out[r.field] = {key: r.value, "source": r.source}
+            payload = {
+                "settings": settings_out,
+                "precedence": ["env", ".env", "config.json", "default"],
+                "config_file": {
+                    "path": str(CONFIG_FILE),
+                    "exists": config is not None,
+                    "schema": config.get("version") if config else None,
+                    "provider_models": provider_models,
+                },
+            }
+            click.echo(json.dumps(payload, indent=2))
+            return
 
         click.echo()
         click.secho("Paranoid CLI Configuration", fg="cyan", bold=True)
         click.secho("=" * 80, fg="white")
         click.echo()
 
-        # General settings
-        click.secho("General Settings:", fg="cyan")
-        click.echo(f"  Config schema:    {config.get('version', 'unknown')}")
-        click.echo(f"  Default Provider: {config.get('default_provider', 'not set')}")
-        click.echo(f"  Default Model:    {config.get('default_model', 'not set')}")
-        click.echo(f"  Default Iterations: {config.get('default_iterations', 'not set')}")
-        click.echo()
-
-        # Provider configurations
-        click.secho("Provider Configurations:", fg="cyan")
-
-        providers = config.get("providers", {})
-
-        # Anthropic
-        if "anthropic" in providers:
-            click.echo()
-            click.secho("  Anthropic:", fg="white", bold=True)
-            api_key = providers["anthropic"].get("api_key")
-            if api_key:
-                masked_key = f"{api_key[:7]}...{api_key[-4:]}" if len(api_key) > 11 else "***"
+        click.secho("Effective settings (what `paranoid run` uses):", fg="cyan")
+        for r in resolved:
+            if r.secret:
+                shown = "set" if r.value else "not set"
             else:
-                masked_key = "not set"
-            click.echo(f"    API Key: {masked_key}")
-            click.echo(f"    Model:   {providers['anthropic'].get('model', 'not set')}")
-
-        # OpenAI
-        if "openai" in providers:
-            click.echo()
-            click.secho("  OpenAI:", fg="white", bold=True)
-            api_key = providers["openai"].get("api_key")
-            if api_key:
-                masked_key = f"{api_key[:7]}...{api_key[-4:]}" if len(api_key) > 11 else "***"
-            else:
-                masked_key = "not set"
-            click.echo(f"    API Key: {masked_key}")
-            click.echo(f"    Model:   {providers['openai'].get('model', 'not set')}")
-
-        # Ollama
-        if "ollama" in providers:
-            click.echo()
-            click.secho("  Ollama:", fg="white", bold=True)
-            click.echo(f"    Base URL: {providers['ollama'].get('base_url', 'not set')}")
-            click.echo(f"    Model:    {providers['ollama'].get('model', 'not set')}")
-
+                shown = str(r.value) if r.value != "" else "(empty)"
+            click.echo(f"  {_LABELS[r.field] + ':':<19} {shown:<34} [{r.source}]")
         click.echo()
-        click.secho("=" * 80, fg="white")
-        click.echo(f"Config file: {CONFIG_FILE}")
+        click.echo("  Precedence: env > .env > config.json > default. An env or .env value")
+        click.echo("  equal to the built-in default doesn't override config.json. --provider,")
+        click.echo("  --model and -n/--iterations override all of them for one run.")
         click.echo()
-        click.echo("To reconfigure:")
-        click.echo("  paranoid config init --force")
+
+        click.secho("Config file:", fg="cyan")
+        click.echo(f"  Path:             {CONFIG_FILE}")
+        if config is None:
+            click.echo("  Not found. Run 'paranoid config init' to create one.")
+        else:
+            click.echo(f"  Config schema:    {config.get('version', 'unknown')}")
+            if provider_models:
+                click.echo("  Models used with --provider:")
+                for name, model in provider_models.items():
+                    click.echo(f"    {name:<10} {model}")
         click.echo()
 
     except CLIError as e:

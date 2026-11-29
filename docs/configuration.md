@@ -145,6 +145,8 @@ See [Dependency capability engine](../README.md#dependency-capability-engine) in
 3. **Config file** (`~/.paranoid/config.json`, written by `paranoid config init`)
 4. **Built-in defaults** — lowest priority
 
+A shell export beats `.env`. The config file only fills a setting that the environment and `.env` left at its built-in default, so `DEFAULT_ITERATIONS=3` (the default) in `.env` does not override `default_iterations` in the config file. `paranoid config show` prints each setting's effective value and where it came from.
+
 ---
 
 ## Docker Compose secrets note

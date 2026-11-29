@@ -499,10 +499,14 @@ class ModelSnapshot(BaseModel):
 
     Threat, asset, flow and boundary entries are the rows as the CRUD list
     helpers return them, so a snapshot and the live tables diff the same way.
+    comments are the threads on the snapshot's threats (with the author's
+    username and display name), kept so a re-run that drops a threat, and its
+    comment rows, leaves the discussion readable in the version (A6, D6).
     """
 
     schema_version: int = 1
     threats: list[dict] = []
+    comments: list[dict] = []
     assets: list[dict] = []
     flows: list[dict] = []
     trust_boundaries: list[dict] = []

@@ -104,6 +104,16 @@ async def build_snapshot(
             conn, "SELECT * FROM threats WHERE model_id = ? ORDER BY created_at", (model_id,)
         )
     ]
+    comments = await _rows(
+        conn,
+        "SELECT c.id, c.entity_id, c.parent_id, c.user_id, u.username, u.display_name, "
+        "c.body, c.created_at, c.updated_at FROM comments c "
+        "LEFT JOIN users u ON u.id = c.user_id "
+        "WHERE c.threat_model_id = ? AND c.entity_type = 'threat' "
+        "AND c.entity_id IN (SELECT id FROM threats WHERE model_id = ?) "
+        "ORDER BY c.created_at",
+        (model_id, model_id),
+    )
     assets = await _rows(
         conn, "SELECT * FROM assets WHERE model_id = ? ORDER BY created_at", (model_id,)
     )
@@ -151,6 +161,7 @@ async def build_snapshot(
 
     return ModelSnapshot(
         threats=threats,
+        comments=comments,
         assets=assets,
         flows=flows,
         trust_boundaries=boundaries,
