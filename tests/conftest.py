@@ -169,3 +169,17 @@ def mock_technique_embeddings(request):
         return
     with patch("backend.rules.techniques.embed_text", side_effect=_mock_technique_embed):
         yield
+
+
+@pytest.fixture(autouse=True)
+def mock_review_carry_embeddings(request):
+    """Suppress fastembed model download when a run's COMPLETE carries review
+    decisions (backend/db/review_carry.py matches the new threats to the last
+    version's by embedding). Identical text embeds identically, as with the
+    real model. Skipped for tests marked `live`.
+    """
+    if request.node.get_closest_marker("live"):
+        yield
+        return
+    with patch("backend.db.review_carry._embed", side_effect=_mock_technique_embed):
+        yield

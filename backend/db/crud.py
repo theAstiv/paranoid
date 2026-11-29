@@ -1238,7 +1238,11 @@ async def delete_trust_boundary(boundary_id: str) -> None:
 
 
 async def clear_model_data(
-    model_id: str, preserve_user_edits: bool = False, keep_dependency_scans: bool = False
+    model_id: str,
+    preserve_user_edits: bool = False,
+    keep_dependency_scans: bool = False,
+    *,
+    conn: aiosqlite.Connection | None = None,
 ) -> None:
     """Delete all pipeline-generated data for a model (threats, assets, flows, trust boundaries).
 
@@ -1250,8 +1254,11 @@ async def clear_model_data(
             trust_boundaries are kept so that manually-corrected context survives a re-run.
         keep_dependency_scans: When True, dependency_scans are kept because the
             run reuses them (a Re-run without a manifest).
+        conn: a db.writer() connection to delete on; the caller commits.
     """
-    conn = await db.get()
+    owns_commit = conn is None
+    if conn is None:
+        conn = await db.get()
     await conn.execute("DELETE FROM threats WHERE model_id = ?", (model_id,))
     if not keep_dependency_scans:
         await conn.execute("DELETE FROM dependency_scans WHERE model_id = ?", (model_id,))
@@ -1271,24 +1278,34 @@ async def clear_model_data(
         await conn.execute("DELETE FROM assets WHERE model_id = ?", (model_id,))
         await conn.execute("DELETE FROM flows WHERE model_id = ?", (model_id,))
         await conn.execute("DELETE FROM trust_boundaries WHERE model_id = ?", (model_id,))
-    await conn.commit()
+    if owns_commit:
+        await conn.commit()
     logger.info(
         f"Cleared pipeline data for model {model_id} (preserve_user_edits={preserve_user_edits})"
     )
 
 
-async def clear_model_threats(model_id: str, keep_dependency_scans: bool = False) -> None:
+async def clear_model_threats(
+    model_id: str,
+    keep_dependency_scans: bool = False,
+    *,
+    conn: aiosqlite.Connection | None = None,
+) -> None:
     """Delete a model's threats (and dependency scans) but keep its context.
 
     For a Re-run that reuses the stored assets, flows and trust boundaries
     instead of extracting them again. keep_dependency_scans=True when the run
-    reuses the stored scans too.
+    reuses the stored scans too. conn: a db.writer() connection to delete on;
+    the caller commits.
     """
-    conn = await db.get()
+    owns_commit = conn is None
+    if conn is None:
+        conn = await db.get()
     await conn.execute("DELETE FROM threats WHERE model_id = ?", (model_id,))
     if not keep_dependency_scans:
         await conn.execute("DELETE FROM dependency_scans WHERE model_id = ?", (model_id,))
-    await conn.commit()
+    if owns_commit:
+        await conn.commit()
     logger.info(
         f"Cleared threats for model {model_id} (keep_dependency_scans={keep_dependency_scans})"
     )
