@@ -101,16 +101,58 @@ class TestSuite(BaseModel):
     ]
 
 
+class CodeDependency(BaseModel):
+    """A resolved direct callee of a symbol (context-link ``extract``)."""
+
+    name: Annotated[str, Field(description="Callee name")]
+    kind: Annotated[str, Field(description="Symbol kind, e.g. function, method")] = ""
+    file: Annotated[str, Field(description="File the callee is defined in")] = ""
+    start_line: Annotated[int, Field(description="1-based first line in that file")] = 0
+    end_line: Annotated[int, Field(description="1-based last line in that file")] = 0
+
+
+class CodeSymbol(BaseModel):
+    """A symbol whose text is part of a CodeFile's content."""
+
+    name: Annotated[str, Field(description="Symbol name")]
+    kind: Annotated[str, Field(description="Symbol kind, e.g. function, class")] = ""
+    start_line: Annotated[int, Field(description="1-based first line in the source file")] = 0
+    end_line: Annotated[int, Field(description="1-based last line in the source file")] = 0
+    dependencies: Annotated[
+        list[CodeDependency],
+        Field(description="Direct callees, listed even when their code did not fit"),
+    ] = []
+
+
+class CodeRoute(BaseModel):
+    """An HTTP route definition found in the code: part of the attack surface."""
+
+    method: Annotated[str, Field(description="HTTP method, or ALL")]
+    path: Annotated[str, Field(description="Route path as written")]
+    handler: Annotated[str | None, Field(description="Handler symbol, if linked")] = None
+    file: Annotated[str, Field(description="File the route is registered in")] = ""
+    line: Annotated[int, Field(description="1-based line of the registration")] = 0
+    framework: Annotated[str | None, Field(description="e.g. fastapi, express")] = None
+
+
 class CodeFile(BaseModel):
-    """Model for a single code file from MCP context."""
+    """Model for a single code file from context-link."""
 
     path: Annotated[str, Field(description="File path relative to repository root")]
     content: Annotated[str, Field(description="File content")]
     language: Annotated[str | None, Field(description="Programming language")] = None
+    tier: Annotated[
+        Literal["code", "skeleton"] | None,
+        Field(description="code = full symbol bodies, skeleton = signatures only"),
+    ] = None
+    symbols: Annotated[
+        list[CodeSymbol],
+        Field(description="Symbols in content, with source line numbers"),
+    ] = []
 
 
 class CodeContext(BaseModel):
-    """Model for code context extracted from MCP server."""
+    """Model for code context extracted by context-link."""
 
     repository: Annotated[str, Field(description="Repository name or path")]
     files: Annotated[
@@ -121,6 +163,10 @@ class CodeContext(BaseModel):
         str | None,
         Field(description="Optional summary of the codebase"),
     ] = None
+    routes: Annotated[
+        list[CodeRoute],
+        Field(description="HTTP routes defined in the code (entry points)"),
+    ] = []
 
 
 class CodeSummary(BaseModel):

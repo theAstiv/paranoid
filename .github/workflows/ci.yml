@@ -351,6 +351,16 @@ jobs:
           docker logs paranoid-smoke >&2
           exit 1
 
+      # The baked-in context-link must be the version the Dockerfile pins:
+      # backend/code/context_link.py reads extract's schema_version 2, which
+      # needs 1.5.0+. (`version` is a subcommand; context-link has no --version flag.)
+      - name: Smoke-test context-link version
+        run: |
+          want=$(sed -n 's/^ARG CONTEXT_LINK_VERSION=//p' Dockerfile)
+          got=$(docker run --rm --entrypoint /app/bin/context-link paranoid:ci-smoke version)
+          echo "$got"
+          test "$got" = "context-link ${want}"
+
       - name: Tear down smoke container
         if: always()
         run: docker rm -f paranoid-smoke || true

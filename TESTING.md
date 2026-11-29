@@ -238,7 +238,8 @@ Four new test modules cover the Docker UX and code-source features:
 - Whitespace-only `code_source_id` normalised to empty (pipeline runs without code context)
 - Ready source + successful extraction → SSE emits `summarize_code` started/completed events with source name
 - Extraction raises `RuntimeError` → SSE emits `summarize_code` failed event; pipeline continues
-- `MCPBinaryNotFoundError` → SSE emits failed event with "context-link" / "binary" in message
+- `ContextLinkNotFoundError` → SSE emits failed event with "context-link binary not found"
+- `tests/test_code_context_link.py` runs `backend/code/context_link.py` against a fake `context-link` (a script printing context-link v1.5.0's golden `extract` JSON, `tests/fixtures/context_link/`): parsing, flags, the byte cap, and each failure (missing binary, timeout, non-zero exit, wrong `schema_version`, bad JSON). `CONTEXT_LINK_BINARY=<real 1.5.x binary>` also runs one test against the real binary
 
 ## 🔍 Test Types
 
@@ -261,7 +262,7 @@ Four new test modules cover the Docker UX and code-source features:
 
 ### Slow Tests (marked with `@pytest.mark.slow`)
 - Integration tests requiring external services
-- MCP server interaction
+- A real context-link binary
 - Currently skipped in `--fast` mode
 
 ## 🛠️ Development Workflow

@@ -12,7 +12,7 @@ graph TD
         Pipeline["Pipeline\n8 async steps"]
         Rules["Rule Engine\n362 patterns"]
         DB[("SQLite\n+ sqlite-vec")]
-        CL["context-link\n(Go binary, stdio MCP)"]
+        CL["context-link\n(Go binary, extract → JSON)"]
     end
 
     Browser --> FE
@@ -35,7 +35,7 @@ graph TD
 | Database | SQLite + sqlite-vec (vector search) |
 | Embeddings | fastembed (ONNX, local — no external API) |
 | LLM providers | Anthropic, OpenAI, Ollama, AWS Bedrock (protocol-based) |
-| Code indexing | context-link Go binary (MCP over stdio) |
+| Code indexing | context-link Go binary (1.5.0+; one `extract` subprocess per run, JSON on stdout) |
 | Deployment | Docker Compose (3-stage build: Go + Node + Python) |
 
 ## Pipeline steps
@@ -117,6 +117,8 @@ While a run row is `running`, the threat and context mutation routes refuse with
 
 **Code-source indexing** uses the same store (subject `code_source`, kind `index`; `backend/sources/manager.py`). The clone + index steps hand their events to the live run through a queue, `GET /sources/{id}/events?after=<seq>` follows the stored run (with a 30 s ping, since a long clone is silent), and a second re-index is refused by the claim. A swept index fails its source; at startup, sources left `queued`/`cloning`/`indexing` with no running row are failed too. Deleting a source deletes its runs (migration 0021). Cancel and the per-source lock stay in-process: cancelling kills the local git or context-link subprocess, at shutdown as on `DELETE /sources/{id}`.
 
+**Code context** (`backend/code/context_link.py`) is one subprocess per run: `context-link extract --project-root <repo> --db-path <db> --profile threat-model --budget-bytes 50000 --query=<description>`. It indexes incrementally (index runs on one DB are serialised across processes by `<db>.lock`; a second one waits), then prints one JSON document, `schema_version` 2: HTTP routes (`entry_points`), the best files packed into the budget with each symbol's line range and direct callees, and index health. Paranoid maps it onto `CodeContext` (`files[].symbols`, `routes`) and refuses any other `schema_version`. With routes present, `summarize_code` fills `CodeSummary.entry_points` from them (`METHOD path → handler (file:line)`, first 25) instead of the LLM's list. The DB is always explicit: a code source's lives in the system temp dir (`paths.index_db_for`), and `run --code`'s in `<data>/code_index/<hash of the path>.db`, never in the repo. The subprocess gets the minimal environment and runs from the DB's directory, so a repo's own `.context-link.yaml` is never read. A missing binary, a failed or timed-out run (300 s) or unreadable output means the pipeline runs without code context.
+
 ## Database schema
 
 Key tables (all have `id TEXT PRIMARY KEY`, `created_at`, `updated_at`):
@@ -156,7 +158,7 @@ backend/
   db/           schema.py (init entry point), crud.py, crud_auth.py, crud_projects.py,
                 crud_comments.py, crud_activity.py, crud_staleness.py,
                 vectors.py, migrations/
-  mcp/          client.py (context-link subprocess lifecycle)
+  code/         context_link.py (one context-link `extract` call → CodeContext)
   image/        encoder.py, mermaid.py, validation.py
   export/       pdf.py, sarif.py, markdown.py, _common.py
   routes/       models.py, threats.py, export.py, auth.py, sources.py,
@@ -181,7 +183,7 @@ bin/            context-link binary (downloaded at Docker build time)
 For the rationale behind major technical choices, see [.claude/rules/tech-decision-rationale.md](../.claude/rules/tech-decision-rationale.md). Highlights:
 
 - **SQLite over Postgres** — zero infrastructure; threat models are small (20–100 threats)
-- **Plain async functions over LangChain** — debuggable, minimal dependencies (12 total)
+- **Plain async functions over LangChain** — debuggable, minimal dependencies (18 runtime, no framework)
 - **Deterministic rule engine always runs** — catches known patterns even when LLM is unavailable
 - **Iterative pipeline (1–15 passes)** — gap analysis feeds subsequent iterations for deeper coverage
 - **Svelte + Tailwind over React** — compiled to vanilla JS, no runtime, smaller bundle

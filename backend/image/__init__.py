@@ -5,7 +5,7 @@ This package provides:
 - encoder.py: PNG/JPG → base64 encoding for vision APIs
 - mermaid.py: Mermaid .mmd text file loading
 
-Mirrors backend/mcp/ pattern (optional feature, clear boundaries).
+Mirrors backend/code/ pattern (optional feature, clear boundaries).
 """
 
 from backend.image.encoder import load_image_as_diagram_data

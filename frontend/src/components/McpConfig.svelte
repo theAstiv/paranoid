@@ -1,5 +1,5 @@
 <script>
-  // v1: informational panel only — no backend API to persist MCP config
+  // v1: informational panel only — no backend API to persist code-context config
 </script>
 
 <div class="card p-5 space-y-4">
@@ -10,7 +10,7 @@
     <h3 class="text-sm font-semibold text-c-text">Code Context via context-link</h3>
   </div>
   <p class="text-sm text-c-muted">
-    The pipeline can analyze your codebase to produce more targeted threats. Code context is provided via the <strong class="text-c-text2">context-link</strong> MCP server, which indexes your repository and exposes it over the Model Context Protocol.
+    The pipeline can analyze your codebase to produce more targeted threats. Code context comes from <strong class="text-c-text2">context-link</strong> (1.5.0 or later), which indexes your repository and extracts its HTTP routes and the code most relevant to your description.
   </p>
 
   <div class="space-y-2">
@@ -25,7 +25,7 @@
     <p class="font-mono text-[10px] font-semibold text-c-faint uppercase tracking-wide">Environment variable</p>
     <pre class="text-[12px] font-mono bg-c-well border border-c-border rounded-panel p-3 text-c-text2">CONTEXT_LINK_BINARY=/path/to/context-link</pre>
     <p class="text-xs text-c-muted">
-      The binary is pre-built at <code class="font-mono bg-c-well border border-c-border px-1 py-0.5 rounded text-c-accent text-[11px]">bin/context-link</code> inside the Docker image. For local development, build it from <code class="font-mono bg-c-well border border-c-border px-1 py-0.5 rounded text-c-accent text-[11px]">context-link/</code> with <code class="font-mono bg-c-well border border-c-border px-1 py-0.5 rounded text-c-accent text-[11px]">go build</code>.
+      The binary is pre-built at <code class="font-mono bg-c-well border border-c-border px-1 py-0.5 rounded text-c-accent text-[11px]">bin/context-link</code> inside the Docker image. For local development, download a release from <code class="font-mono bg-c-well border border-c-border px-1 py-0.5 rounded text-c-accent text-[11px]">github.com/context-link-mcp/context-link</code> into <code class="font-mono bg-c-well border border-c-border px-1 py-0.5 rounded text-c-accent text-[11px]">bin/</code> or onto your PATH.
     </p>
   </div>
 </div>

@@ -3,8 +3,8 @@
 Covers four scenarios:
 1. Non-existent code_source_id → 422 before SSE stream opens
 2. Non-ready source (status != 'ready') → 422 before SSE stream opens
-3. Ready source, MCPCodeExtractor succeeds → SSE contains summarize_code events
-4. Ready source, MCPCodeExtractor raises → SSE contains failed event, pipeline continues
+3. Ready source, extract_code_context succeeds → SSE contains summarize_code events
+4. Ready source, extract_code_context raises → SSE contains failed event, pipeline continues
 """
 
 import json
@@ -13,10 +13,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from backend.code.context_link import CodeContextUnavailable, ContextLinkNotFoundError
 from backend.db import crud
 from backend.main import app
-from backend.mcp.errors import MCPBinaryNotFoundError
-from backend.models.extended import CodeContext, CodeFile
+from backend.models.extended import CodeContext, CodeFile, CodeRoute
+from backend.sources.paths import clone_dir_for, index_db_for
 
 
 # ---------------------------------------------------------------------------
@@ -145,32 +146,30 @@ async def test_run_cloning_source_returns_422(client, model_id, cloning_source_i
 
 
 # ---------------------------------------------------------------------------
-# 3. Ready source, MCPCodeExtractor succeeds → SSE progress events emitted
+# 3. Ready source, extract_code_context succeeds → SSE progress events emitted
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_run_with_ready_source_emits_code_context_events(client, model_id, ready_source_id):
     fake_context = CodeContext(
-        repository="example/repo",
+        repository="MyRepo",
         files=[CodeFile(path="auth.py", content="def authenticate(): ...")],
-        summary="Auth module",
+        routes=[CodeRoute(method="POST", path="/login", handler="authenticate", file="auth.py")],
     )
+    extract = AsyncMock(return_value=fake_context)
+    seen: dict = {}
 
-    mock_extractor = AsyncMock()
-    mock_extractor.__aenter__ = AsyncMock(return_value=mock_extractor)
-    mock_extractor.__aexit__ = AsyncMock(return_value=False)
-    mock_extractor.extract_context = AsyncMock(return_value=fake_context)
-
-    async def _noop_runner(*args, **kwargs):
+    async def _recording_runner(*args, **kwargs):
+        seen.update(kwargs)
         return
         yield  # make it an async generator
 
     with (
         patch("backend.routes.models.build_provider_from_record", return_value=MagicMock()),
         patch("backend.routes.models.build_fast_provider", return_value=None),
-        patch("backend.routes.models.MCPCodeExtractor", return_value=mock_extractor),
-        patch("backend.routes.models.run_pipeline_for_model", _noop_runner),
+        patch("backend.routes.models.extract_code_context", extract),
+        patch("backend.routes.models.run_pipeline_for_model", _recording_runner),
     ):
         resp = await client.post(
             f"/api/models/{model_id}/run",
@@ -193,76 +192,76 @@ async def test_run_with_ready_source_emits_code_context_events(client, model_id,
     )
     assert completed is not None
     assert "MyRepo" in completed["message"]
+    assert "1 code files and 1 routes" in completed["message"]
+
+    # The clone and its index DB (outside the clone), the description as the query.
+    args, kwargs = extract.call_args
+    assert args == (clone_dir_for(ready_source_id),)
+    assert kwargs["db_path"] == index_db_for(ready_source_id)
+    assert kwargs["query"].startswith("A microservice that handles user authentication")
+    assert kwargs["repository"] == "MyRepo"
+    assert seen["code_context"] is fake_context
 
 
 # ---------------------------------------------------------------------------
-# 4. Ready source, MCPCodeExtractor raises → SSE failed event, pipeline continues
+# 4. Ready source, extract_code_context raises → SSE failed event, pipeline continues
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_run_extractor_failure_emits_failed_event(client, model_id, ready_source_id):
-    mock_extractor = AsyncMock()
-    mock_extractor.__aenter__ = AsyncMock(return_value=mock_extractor)
-    mock_extractor.__aexit__ = AsyncMock(return_value=False)
-    mock_extractor.extract_context = AsyncMock(side_effect=RuntimeError("index corrupt"))
+async def _run_with_failing_extract(client, model_id, source_id, error: Exception):
+    seen: dict = {}
 
-    async def _noop_runner(*args, **kwargs):
+    async def _recording_runner(*args, **kwargs):
+        seen.update(kwargs)
         return
         yield
 
     with (
         patch("backend.routes.models.build_provider_from_record", return_value=MagicMock()),
         patch("backend.routes.models.build_fast_provider", return_value=None),
-        patch("backend.routes.models.MCPCodeExtractor", return_value=mock_extractor),
-        patch("backend.routes.models.run_pipeline_for_model", _noop_runner),
+        patch("backend.routes.models.extract_code_context", AsyncMock(side_effect=error)),
+        patch("backend.routes.models.run_pipeline_for_model", _recording_runner),
     ):
-        resp = await client.post(
-            f"/api/models/{model_id}/run",
-            data=_with_source(ready_source_id),
-        )
+        resp = await client.post(f"/api/models/{model_id}/run", data=_with_source(source_id))
 
     assert resp.status_code == 200
     events = _parse_sse(resp.content)
-
     failed = next(
         (e for e in events if e.get("step") == "summarize_code" and e.get("status") == "failed"),
         None,
     )
     assert failed is not None, "Expected a summarize_code/failed SSE event"
+    # The pipeline still runs, without code context.
+    assert "code_context" in seen
+    assert seen["code_context"] is None
+    return failed
+
+
+@pytest.mark.asyncio
+async def test_run_extract_failure_emits_failed_event(client, model_id, ready_source_id):
+    failed = await _run_with_failing_extract(
+        client,
+        model_id,
+        ready_source_id,
+        CodeContextUnavailable("context-link has no usable index (exit 2): Error: no symbols"),
+    )
+
+    assert "no usable index" in failed["message"]
+
+
+@pytest.mark.asyncio
+async def test_run_unexpected_extract_error_still_continues(client, model_id, ready_source_id):
+    failed = await _run_with_failing_extract(
+        client, model_id, ready_source_id, RuntimeError("index corrupt")
+    )
+
     assert "index corrupt" in failed["message"]
 
 
 @pytest.mark.asyncio
 async def test_run_binary_not_found_emits_clear_failed_message(client, model_id, ready_source_id):
-    mock_extractor = AsyncMock()
-    mock_extractor.__aenter__ = AsyncMock(return_value=mock_extractor)
-    mock_extractor.__aexit__ = AsyncMock(return_value=False)
-    mock_extractor.extract_context = AsyncMock(
-        side_effect=MCPBinaryNotFoundError("context-link not found")
+    failed = await _run_with_failing_extract(
+        client, model_id, ready_source_id, ContextLinkNotFoundError("context-link not found")
     )
 
-    async def _noop_runner(*args, **kwargs):
-        return
-        yield
-
-    with (
-        patch("backend.routes.models.build_provider_from_record", return_value=MagicMock()),
-        patch("backend.routes.models.build_fast_provider", return_value=None),
-        patch("backend.routes.models.MCPCodeExtractor", return_value=mock_extractor),
-        patch("backend.routes.models.run_pipeline_for_model", _noop_runner),
-    ):
-        resp = await client.post(
-            f"/api/models/{model_id}/run",
-            data=_with_source(ready_source_id),
-        )
-
-    assert resp.status_code == 200
-    events = _parse_sse(resp.content)
-
-    failed = next(
-        (e for e in events if e.get("step") == "summarize_code" and e.get("status") == "failed"),
-        None,
-    )
-    assert failed is not None
-    assert "context-link" in failed["message"].lower() or "binary" in failed["message"].lower()
+    assert "context-link binary not found" in failed["message"]
