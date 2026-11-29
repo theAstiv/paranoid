@@ -29,7 +29,7 @@ vi.mock('../lib/stores.js', async (importOriginal) => {
 })
 
 import { push, querystring } from 'svelte-spa-router'
-import { createModel, subscribeToRun, listCodeSources } from '../lib/api.js'
+import { createModel, subscribeToRun, listCodeSources, analyzeBundle } from '../lib/api.js'
 import { checkMermaidSource } from '../lib/mermaid_check.js'
 import { notify, config, currentProject, currentUser, pipelineRunning } from '../lib/stores.js'
 
@@ -48,6 +48,7 @@ beforeEach(() => {
   pipelineRunning.set(false)
   listCodeSources.mockResolvedValue([])
   checkMermaidSource.mockResolvedValue(null)
+  analyzeBundle.mockReset()
 })
 
 describe('NewModel — step 0 (title & framework)', () => {
@@ -154,6 +155,35 @@ describe('NewModel — step 2 (diagram)', () => {
     expect(screen.getAllByRole('alert')).toHaveLength(1)
     expect(screen.getByLabelText('Diagram name: good')).toBeInTheDocument()
     expect(screen.getByLabelText('Diagram name: bad')).toBeInTheDocument()
+  })
+
+  it('sends the Mermaid source to the pre-flight check and shows its contradictions', async () => {
+    analyzeBundle.mockResolvedValue({
+      description: { gaps: [], is_sufficient: true },
+      assumptions: { gaps: [], is_sufficient: true },
+      contradictions: [{
+        kind: 'diagram_node',
+        severity: 'info',
+        message: 'Diagram node “Billing” is not mentioned in the description.',
+        left: { source: 'diagram', excerpt: 'Billing' },
+        right: { source: 'description', excerpt: '' },
+      }],
+      llm_skipped: null,
+    })
+    render(NewModel)
+    await fireEvent.input(screen.getByLabelText('Model title'), { target: { value: 'Sys' } })
+    await fireEvent.click(screen.getByText('Next'))
+    await fireEvent.input(screen.getByLabelText('System description'), { target: { value: 'An internet-facing API gateway. '.repeat(8) } })
+    await fireEvent.click(screen.getByText('Next'))
+    const src = 'graph TD\n  a[Gateway] --> b[Billing]'
+    await fireEvent.change(screen.getByLabelText(/Architecture diagrams/), { target: { files: [new File([src], 'arch.mmd')] } })
+
+    await waitFor(
+      () => expect(analyzeBundle).toHaveBeenLastCalledWith(expect.objectContaining({ mermaidDiagrams: [src] })),
+      { timeout: 3000 },
+    )
+    await goToStep(6) // step 2 → Review & Run (8)
+    await waitFor(() => expect(screen.getByText('Consistency: 1 contradiction')).toBeInTheDocument())
   })
 
   it('does not check images', async () => {

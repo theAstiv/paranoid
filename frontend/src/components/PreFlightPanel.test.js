@@ -112,3 +112,80 @@ describe('PreFlightPanel', () => {
     expect(wrapper.className).toContain('border-c-green')
   })
 })
+
+describe('PreFlightPanel — contradictions card', () => {
+  const hashClash = {
+    kind: 'hash_algorithm',
+    severity: 'warning',
+    message: 'The description says “bcrypt” but the assumptions say “MD5”.',
+    left: { source: 'description', excerpt: 'Passwords are hashed with bcrypt.' },
+    right: { source: 'assumptions', excerpt: 'Legacy passwords use MD5.' },
+  }
+  const missingNode = {
+    kind: 'diagram_node',
+    severity: 'info',
+    message: 'Diagram node “Payment Gateway” is not mentioned in the description.',
+    left: { source: 'diagram', excerpt: 'Payment Gateway' },
+    right: { source: 'description', excerpt: '' },
+  }
+
+  it('counts contradictions in the header and shows both sides of each', () => {
+    render(PreFlightPanel, {
+      props: { title: 'Consistency', loading: false, gaps: [], contradictions: [hashClash, missingNode] },
+    })
+    expect(screen.getByText('Consistency: 2 contradictions')).toBeInTheDocument()
+    const card = screen.getByRole('region', { name: 'Contradictions' })
+    expect(card).toHaveTextContent('hash algorithm:')
+    expect(card).toHaveTextContent('Passwords are hashed with bcrypt.')
+    expect(card).toHaveTextContent('Legacy passwords use MD5.')
+    expect(card).toHaveTextContent('Assumptions')
+    // An empty excerpt is an absence, shown as such rather than as a blank.
+    expect(screen.getByText('not mentioned')).toBeInTheDocument()
+  })
+
+  it('lists warnings before infos and tints the panel like a warning', () => {
+    const { container } = render(PreFlightPanel, {
+      props: { title: 'Consistency', loading: false, gaps: [], contradictions: [missingNode, hashClash] },
+    })
+    const chips = Array.from(screen.getByRole('region', { name: 'Contradictions' }).querySelectorAll('li > div > span:first-child'))
+    expect(chips.map(c => c.textContent.trim())).toEqual(['warning', 'info'])
+    expect(container.firstChild.className).toContain('border-c-high')
+  })
+
+  it('joins the gap and contradiction counts', () => {
+    render(PreFlightPanel, {
+      props: { title: 'Coverage', loading: false, gaps: [warnGap], contradictions: [hashClash] },
+    })
+    expect(screen.getByText('Coverage: 1 gap detected · 1 contradiction')).toBeInTheDocument()
+  })
+
+  it('treats an error-severity contradiction as an error', () => {
+    const { container } = render(PreFlightPanel, {
+      props: { title: 'Consistency', loading: false, gaps: [], contradictions: [{ ...hashClash, severity: 'error' }] },
+    })
+    expect(container.firstChild.className).toContain('border-c-critical')
+  })
+
+  it('hides the card while loading and when collapsed', async () => {
+    const { rerender } = render(PreFlightPanel, {
+      props: { title: 'Consistency', loading: true, gaps: [], contradictions: [hashClash] },
+    })
+    expect(screen.queryByRole('region', { name: 'Contradictions' })).toBeNull()
+    await rerender({ title: 'Consistency', loading: false, gaps: [], contradictions: [hashClash] })
+    expect(screen.getByRole('region', { name: 'Contradictions' })).toBeInTheDocument()
+    await fireEvent.click(screen.getByRole('button'))
+    expect(screen.queryByRole('region', { name: 'Contradictions' })).toBeNull()
+  })
+
+  it('says when the AI check timed out', () => {
+    render(PreFlightPanel, {
+      props: { title: 'Consistency', loading: false, gaps: [], contradictions: [], llmSkipped: 'timeout' },
+    })
+    expect(screen.getByText(/AI check took too long/)).toBeInTheDocument()
+  })
+
+  it('says nothing about a timeout otherwise', () => {
+    render(PreFlightPanel, { props: { title: 'Consistency', loading: false, gaps: [] } })
+    expect(screen.queryByText(/AI check took too long/)).toBeNull()
+  })
+})
