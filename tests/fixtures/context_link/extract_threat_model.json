@@ -1,0 +1,170 @@
+{
+  "schema_version": 2,
+  "repository": "extract",
+  "index": {
+    "files_discovered": 4,
+    "files_indexed": 4,
+    "parse_failures": [],
+    "symbols": 9,
+    "languages": {
+      "javascript": 1,
+      "python": 3
+    }
+  },
+  "entry_points": [
+    {
+      "method": "POST",
+      "path": "/api/login",
+      "handler": "login",
+      "file": "app/main.py",
+      "line": 8,
+      "framework": "fastapi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/users/{user_id}",
+      "handler": "get_user",
+      "file": "app/main.py",
+      "line": 14,
+      "framework": "fastapi"
+    },
+    {
+      "method": "GET",
+      "path": "/api",
+      "handler": "list_routes",
+      "file": "app/main.py",
+      "line": 20,
+      "framework": "fastapi"
+    },
+    {
+      "method": "GET",
+      "path": "/orders",
+      "handler": "listOrders",
+      "file": "web/server.js",
+      "line": 8,
+      "framework": "express"
+    },
+    {
+      "method": "POST",
+      "path": "/orders/:id/refund",
+      "file": "web/server.js",
+      "line": 9,
+      "framework": "express"
+    }
+  ],
+  "files": [
+    {
+      "path": "app/main.py",
+      "tier": "code",
+      "symbols": [
+        {
+          "name": "login",
+          "qualified_name": "login",
+          "kind": "function",
+          "start_line": 9,
+          "end_line": 11,
+          "offset": 0,
+          "role": "match",
+          "dependencies": [
+            {
+              "name": "hash_password",
+              "qualified_name": "hash_password",
+              "kind": "function",
+              "file": "app/auth.py",
+              "start_line": 4,
+              "end_line": 6
+            }
+          ]
+        },
+        {
+          "name": "get_user",
+          "qualified_name": "get_user",
+          "kind": "function",
+          "start_line": 15,
+          "end_line": 17,
+          "offset": 144,
+          "role": "match",
+          "dependencies": []
+        },
+        {
+          "name": "list_routes",
+          "qualified_name": "list_routes",
+          "kind": "function",
+          "start_line": 21,
+          "end_line": 22,
+          "offset": 292,
+          "role": "match",
+          "dependencies": []
+        }
+      ],
+      "reason": "query: input validation sanitization user data",
+      "score": 0.267,
+      "content": "def login(body: dict):\n    \"\"\"Authenticate a user and return a session token.\"\"\"\n    return {\"token\": hash_password(body[\"password\"], \"salt\")}\n\ndef get_user(user_id: int, token: str = Depends(verify_token)):\n    \"\"\"Return a user record; requires a valid token.\"\"\"\n    return {\"id\": user_id}\n\ndef list_routes():\n    return []"
+    },
+    {
+      "path": "app/auth.py",
+      "tier": "code",
+      "symbols": [
+        {
+          "name": "hash_password",
+          "qualified_name": "hash_password",
+          "kind": "function",
+          "start_line": 4,
+          "end_line": 6,
+          "offset": 0,
+          "role": "match",
+          "dependencies": []
+        },
+        {
+          "name": "verify_token",
+          "qualified_name": "verify_token",
+          "kind": "function",
+          "start_line": 9,
+          "end_line": 11,
+          "offset": 170,
+          "role": "match",
+          "dependencies": []
+        }
+      ],
+      "reason": "query: user authentication token",
+      "score": 0.109,
+      "content": "def hash_password(password: str, salt: str) -> str:\n    \"\"\"Hash a password with a salt for storage.\"\"\"\n    return hashlib.sha256((salt + password).encode()).hexdigest()\n\ndef verify_token(token: str) -> bool:\n    \"\"\"Check an authentication token against the session store.\"\"\"\n    return token.startswith(\"abc\")"
+    },
+    {
+      "path": "web/server.js",
+      "tier": "code",
+      "symbols": [
+        {
+          "name": "listOrders",
+          "qualified_name": "listOrders",
+          "kind": "function",
+          "start_line": 4,
+          "end_line": 6,
+          "offset": 0,
+          "role": "match",
+          "dependencies": []
+        },
+        {
+          "name": "requireAdmin",
+          "qualified_name": "requireAdmin",
+          "kind": "function",
+          "start_line": 13,
+          "end_line": 15,
+          "offset": 51,
+          "role": "match",
+          "dependencies": []
+        }
+      ],
+      "reason": "entry point: GET /orders",
+      "score": 0.078,
+      "content": "function listOrders(req, res) {\n  res.json([]);\n}\n\nfunction requireAdmin(req, res, next) {\n  next();\n}"
+    }
+  ],
+  "budget": {
+    "limit_bytes": 50000,
+    "used_bytes": 735
+  },
+  "warnings": [
+    "1 matches in tests, fixtures, vendored code or migrations were excluded (use --include-tests)"
+  ]
+}

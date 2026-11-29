@@ -20,8 +20,8 @@ docker compose up --build
 ### Build arguments
 
 ```bash
-# Pin context-link version
-CONTEXT_LINK_VERSION=1.0.0 docker compose build
+# Pin context-link version (1.5.0 or later: Paranoid reads its extract schema_version 2)
+CONTEXT_LINK_VERSION=1.5.0 docker compose build
 
 # Use a larger embedding model
 EMBEDDING_MODEL=BAAI/bge-base-en-v1.5 docker compose build
@@ -122,7 +122,7 @@ Backend: `http://localhost:8000`
 
 ## One worker only
 
-Run a single uvicorn worker and a single replica. Pipeline runs and their events are stored in the database, so a run survives a page reload and is failed correctly after a crash, but other state is still per process: rate-limit buckets, runtime configuration changes, provider-healthcheck buckets, code-source index cancel and locks, and the daily staleness job. With two workers these would diverge (limits doubled, a Settings change visible on one worker only).
+Run a single uvicorn worker and a single replica. Pipeline runs and their events are stored in the database, so a run survives a page reload and is failed correctly after a crash, but other state is still per process: rate-limit buckets, runtime configuration changes, provider-healthcheck buckets, and code-source index cancel and locks. (Each worker runs its own daily staleness check, but a model's notice is claimed in the database, so it goes out once.) With two workers these would diverge (limits doubled, a Settings change visible on one worker only).
 
 ## Production hardening checklist
 

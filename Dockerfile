@@ -10,7 +10,7 @@
 #
 # Build arguments
 # ───────────────
-#   CONTEXT_LINK_VERSION   context-link release to download (default: 1.0.0)
+#   CONTEXT_LINK_VERSION   context-link release to download (default: 1.5.0)
 #   EMBEDDING_MODEL        fastembed model to pre-bake (default: BAAI/bge-small-en-v1.5)
 #
 # Building without context-link (offline)
@@ -23,13 +23,15 @@
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Stage 1 — context-link binary (downloaded from GitHub releases)
-# Provides the MCP code-extraction server used by the --code flag.
+# Indexes code sources and runs `context-link extract` for code context
+# (web code sources and the CLI --code flag). 1.5.0 or later: Paranoid reads
+# extract's schema_version 2 output.
 # Release page: https://github.com/context-link-mcp/context-link/releases
 # TARGETARCH is set automatically by Docker (amd64 | arm64).
 # ─────────────────────────────────────────────────────────────────────────────
 FROM alpine:3.20 AS context-link-fetcher
 
-ARG CONTEXT_LINK_VERSION=1.0.0
+ARG CONTEXT_LINK_VERSION=1.5.0
 ARG TARGETARCH
 
 RUN apk add --no-cache curl tar && \

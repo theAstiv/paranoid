@@ -9,19 +9,33 @@ import logging
 import re
 from pathlib import Path
 
-from backend.models.extended import CodeContext, CodeSummary, DiagramData
+from backend.models.extended import CodeContext, CodeRoute, CodeSummary, DiagramData
 from backend.models.state import SummaryState
 from backend.pipeline.nodes.helpers import (
     build_diagram_parts,
     build_xml_tag,
     format_assumptions,
     format_code_context,
+    format_route,
 )
 from backend.pipeline.prompts import code_summary_prompt, stride_summary_prompt
 from backend.providers.base import LLMProvider, ProviderError
 
 
 logger = logging.getLogger(__name__)
+
+# CodeSummary goes into every downstream prompt (~2 KB); a large API has hundreds of routes.
+MAX_ROUTE_ENTRY_POINTS = 25
+
+
+def entry_points_from_routes(
+    routes: list[CodeRoute], limit: int = MAX_ROUTE_ENTRY_POINTS
+) -> list[str]:
+    """The routes context-link found, as CodeSummary.entry_points, in its order."""
+    entries = [format_route(route) for route in routes[:limit]]
+    if len(routes) > limit:
+        entries.append(f"+{len(routes) - limit} more routes")
+    return entries
 
 
 async def summarize(
@@ -40,7 +54,7 @@ async def summarize(
         description: User-provided system description
         architecture_diagram: DEPRECATED - use diagrams instead
         assumptions: Optional list of assumptions about the system
-        code_context: Optional code context from MCP server
+        code_context: Optional code context from context-link
         provider: LLM provider for generation
         diagrams: Optional diagrams (PNG/JPG/Mermaid), 1 or more
         temperature: Sampling temperature
@@ -299,7 +313,7 @@ async def summarize_code(
     LLM fails.
 
     Args:
-        code_context: Full code context from MCP extraction
+        code_context: Full code context from context-link
         provider: LLM provider for generation
         temperature: Sampling temperature
 
@@ -318,7 +332,12 @@ async def summarize_code(
             temperature=temperature,
             max_tokens=1500,
         )
-        return response
     except ProviderError as e:
         logger.warning(f"LLM code summarization failed: {e}. Using deterministic fallback.")
-        return _deterministic_code_summary(code_context)
+        response = _deterministic_code_summary(code_context)
+    if code_context.routes:
+        # context-link parsed the routes from the code; the LLM's list is a guess.
+        response = response.model_copy(
+            update={"entry_points": entry_points_from_routes(code_context.routes)}
+        )
+    return response

@@ -955,6 +955,94 @@ describe('Review — model switch (BB-88)', () => {
 
     await screen.findByText('B approved')
   })
+
+  it('keeps the "← Results" link a hash link for the new model (BB-139)', async () => {
+    const { rerender } = render(Review, { props: { params: { id: 'm1' } } })
+    expect(screen.getByRole('link', { name: '← Results' }).getAttribute('href')).toBe('#/models/m1')
+
+    await rerender({ params: { id: 'm2' } })
+
+    expect(screen.getByRole('link', { name: '← Results' }).getAttribute('href')).toBe('#/models/m2')
+  })
+})
+
+describe('Review — mitigated (BB-130)', () => {
+  beforeEach(() => {
+    getModelThreats.mockResolvedValue([
+      threat({ id: 't1', name: 'Pending one', status: 'pending' }),
+      threat({ id: 't2', name: 'Approved one', status: 'approved' }),
+      threat({ id: 't3', name: 'Rejected one', status: 'rejected' }),
+      threat({ id: 't4', name: 'Mitigated one', status: 'mitigated' }),
+    ])
+  })
+
+  /** The count shown on a status tab, e.g. "approved (1)" -> 1. */
+  function tabCount(status) {
+    const tab = screen.getByRole('button', { name: new RegExp(`^${status}\\b`, 'i') })
+    return Number(tab.textContent.match(/\((\d+)\)/)[1])
+  }
+
+  it('has a mitigated tab, and the status tabs add up to all', async () => {
+    render(Review, { props: { params: { id: 'm1' } } })
+    await screen.findByText('Mitigated one')
+
+    const parts = ['pending', 'approved', 'rejected', 'mitigated'].map(tabCount)
+    expect(parts).toEqual([1, 1, 1, 1])
+    expect(parts.reduce((a, b) => a + b, 0)).toBe(tabCount('all'))
+
+    await fireEvent.click(screen.getByRole('button', { name: /^mitigated/i }))
+    expect(screen.getByText('Mitigated one')).toBeInTheDocument()
+    expect(screen.queryByText('Approved one')).toBeNull()
+    expect(screen.queryByText('Pending one')).toBeNull()
+  })
+
+  it('"Mark mitigated" persists the status and moves the count', async () => {
+    render(Review, { props: { params: { id: 'm1' } } })
+    await screen.findByText('Approved one')
+    await fireEvent.click(screen.getByRole('button', { name: /^approved/i }))
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Mark mitigated' }))
+
+    await waitFor(() => expect(updateThreat).toHaveBeenCalledWith('t2', { status: 'mitigated' }))
+    expect(get(threats).find(t => t.id === 't2').status).toBe('mitigated')
+    expect(tabCount('mitigated')).toBe(2)
+    expect(tabCount('approved')).toBe(0)
+  })
+
+  it('rolls back a refused "Mark mitigated"', async () => {
+    updateThreat.mockRejectedValue(new Error('nope'))
+    render(Review, { props: { params: { id: 'm1' } } })
+    await screen.findByText('Approved one')
+    await fireEvent.click(screen.getByRole('button', { name: /^approved/i }))
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Mark mitigated' }))
+
+    await waitFor(() => expect(notify).toHaveBeenCalledWith('error', 'Failed to mark mitigated: nope'))
+    expect(get(threats).find(t => t.id === 't2').status).toBe('approved')
+  })
+
+  it('offers no "Mark mitigated" to a viewer', async () => {
+    currentProject.set({ id: 'p1', member_role: 'viewer' })
+    currentUser.set({ id: 'u1', is_admin: false })
+    currentModel.set({ id: 'm1', title: 'X', project_id: 'p1', scoring_method: 'dread' })
+    render(Review, { props: { params: { id: 'm1' } } })
+    await screen.findByText('Approved one')
+    expect(screen.queryByText('Mark mitigated')).toBeNull()
+  })
+})
+
+describe('Review — plural counts (BB-65)', () => {
+  it('says "1 threat", not "1 threats"', async () => {
+    getModelThreats.mockResolvedValue([threat()])
+    bulkUpdateThreatStatus.mockResolvedValue({ updated: 1 })
+    render(Review, { props: { params: { id: 'm1' } } })
+    await screen.findByText('SQL Injection')
+    expect(screen.getByText('1 threat')).toBeInTheDocument()
+
+    await fireEvent.click(screen.getByText('Approve all (1)'))
+
+    await waitFor(() => expect(notify).toHaveBeenCalledWith('success', 'Approved all: 1 threat'))
+  })
 })
 
 describe('Review — accessible names (BB-101)', () => {
@@ -1036,6 +1124,14 @@ describe('Review — a run in progress (BB-129)', () => {
 
     await waitFor(() => expect(screen.getByText(/A re-run is in progress/)).toBeInTheDocument())
     expect(get(threats)[0].status).toBe('pending')
+  })
+
+  it('hides "Mark mitigated" while a run is going (BB-130)', async () => {
+    getModelThreats.mockResolvedValue([threat({ status: 'approved' })])
+    runInProgress()
+    render(Review, { props: { params: { id: 'm1' } } })
+    await waitFor(() => expect(screen.getByText(/A re-run is in progress/)).toBeInTheDocument())
+    expect(screen.queryByText('Mark mitigated')).toBeNull()
   })
 
   it('does not check again for a refusal that is not a 409', async () => {

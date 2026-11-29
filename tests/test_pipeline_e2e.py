@@ -5,7 +5,7 @@ These tests validate the full pipeline with:
   BENCH_LIVE_MODEL / BENCH_LIVE_PROVIDER to run on another provider such as Bedrock
   (see `tests/live/_provider.py`)
 - Real diagram files from examples/ (PNG + Mermaid)
-- Real code extraction via context-link MCP server
+- Real code extraction via context-link extract
 - Real GitHub repos cloned to temp directories
 
 Excluded by default (`-m "not live"` in pyproject.toml). Run explicitly:
@@ -27,6 +27,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from backend.code.context_link import extract_code_context
 from backend.models.enums import DiagramFormat, Framework
 from backend.pipeline.runner import PipelineEvent, PipelineStep, run_pipeline_for_model
 from cli.input.diagram_loader import load_diagram_file
@@ -54,7 +55,7 @@ pytestmark = [
 # Constants
 # ---------------------------------------------------------------------------
 EXAMPLES_DIR = Path(__file__).parent.parent / "examples"
-CONTEXT_LINK_VERSION = "1.0.0"
+CONTEXT_LINK_VERSION = "1.5.0"  # keep in step with the Dockerfile's ARG
 CONTEXT_LINK_BASE_URL = (
     f"https://github.com/context-link-mcp/context-link/releases/download/v{CONTEXT_LINK_VERSION}"
 )
@@ -284,22 +285,17 @@ def live_provider():
 # Test 1: STRIDE + code-as-input
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_e2e_stride_code_as_input(live_provider, stride_repo, context_link_binary):
+async def test_e2e_stride_code_as_input(live_provider, stride_repo, context_link_binary, tmp_path):
     """Full pipeline: STRIDE framework with real code extraction via context-link."""
-    from backend.mcp.client import MCPCodeExtractor
-
     description = _read_example("stride-example-api-gateway.md")
 
     # Extract real code context from cloned repo
-    async with MCPCodeExtractor(
-        project_root=str(stride_repo),
-        binary_path=context_link_binary,
-        timeout_seconds=120,
-    ) as extractor:
-        code_context = await extractor.extract_context(
-            description=description,
-            max_bytes=50_000,
-        )
+    code_context = await extract_code_context(
+        stride_repo,
+        db_path=tmp_path / "index.db",
+        query=description,
+        binary=context_link_binary,
+    )
 
     assert code_context is not None
     assert len(code_context.files) > 0, "No code files extracted"
@@ -333,22 +329,19 @@ async def test_e2e_stride_code_as_input(live_provider, stride_repo, context_link
 # Test 2: MAESTRO + code-as-input
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_e2e_maestro_code_as_input(live_provider, maestro_repo, context_link_binary):
+async def test_e2e_maestro_code_as_input(
+    live_provider, maestro_repo, context_link_binary, tmp_path
+):
     """Full pipeline: MAESTRO framework with real code extraction via context-link."""
-    from backend.mcp.client import MCPCodeExtractor
-
     description = _read_example("maestro-example-rag-chatbot.md")
 
     # Extract real code context from cloned repo
-    async with MCPCodeExtractor(
-        project_root=str(maestro_repo),
-        binary_path=context_link_binary,
-        timeout_seconds=120,
-    ) as extractor:
-        code_context = await extractor.extract_context(
-            description=description,
-            max_bytes=50_000,
-        )
+    code_context = await extract_code_context(
+        maestro_repo,
+        db_path=tmp_path / "index.db",
+        query=description,
+        binary=context_link_binary,
+    )
 
     assert code_context is not None
     assert len(code_context.files) > 0, "No code files extracted"

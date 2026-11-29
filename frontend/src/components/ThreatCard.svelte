@@ -20,6 +20,7 @@
    *   scoringMethod?: 'dread'|'cvss'|'both',
    *   onapprove?: (threat: object) => void,
    *   onreject?: (threat: object) => void,
+   *   onmitigate?: (threat: object) => void,
    *   ontoggleSelect?: (threat: object) => void,
    *   ondreadUpdated?: (threat: object) => void,
    *   oncvssUpdated?: (threat: object) => void,
@@ -43,6 +44,8 @@
     scoringMethod = 'both',
     onapprove,
     onreject,
+    // Optional: only Review offers "Mark mitigated" (BB-130).
+    onmitigate,
     ontoggleSelect,
     ondreadUpdated,
     oncvssUpdated,
@@ -206,6 +209,11 @@
     rejected:  'chip-red',
     mitigated: 'chip-blue',
   }
+
+  // A mitigated threat was a real one: it keeps its attack tree and test cases.
+  const hasEnrichment = $derived(
+    !!threat.id && (threat.status === 'approved' || threat.status === 'mitigated'),
+  )
 
   const category = $derived(threat.stride_category ?? threat.maestro_category ?? '')
   const categoryChip = $derived(threat.stride_category
@@ -460,7 +468,7 @@
   {/if}
 
   <!-- Actions -->
-  {#if !readonly && (canEdit || (threat.status === 'approved' && threat.id))}
+  {#if !readonly && (canEdit || hasEnrichment)}
     <div class="flex items-center gap-2 pt-1 border-t border-c-border">
       {#if canEdit && threat.status !== 'approved'}
         <button
@@ -480,7 +488,16 @@
           Reject
         </button>
       {/if}
-      {#if threat.status === 'approved' && threat.id}
+      {#if canEdit && onmitigate && threat.status !== 'mitigated'}
+        <button
+          type="button"
+          onclick={() => onmitigate(threat)}
+          class="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-c-muted bg-c-well border border-c-border rounded-panel hover:border-c-blue hover:text-c-blue transition-colors">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5l6 2.5v4.5c0 3.6-2.5 6.6-6 8-3.5-1.4-6-4.4-6-8V5l6-2.5z"/><path d="M7.5 10l1.8 1.8 3.2-3.6"/></svg>
+          Mark mitigated
+        </button>
+      {/if}
+      {#if hasEnrichment}
         <div class="ml-auto flex items-center gap-3">
           <a href="/threats/{threat.id}/attack-tree" use:link
             class="text-xs text-c-accent hover:underline">

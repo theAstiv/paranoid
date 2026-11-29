@@ -69,6 +69,14 @@ describe('PipelineProgress', () => {
     expect(screen.getByText(/12 threats found/)).toBeInTheDocument()
   })
 
+  it('says "1 threat found" for a single threat (BB-65)', () => {
+    const events = [
+      evt('generate_threats', 'completed', { iteration: 1, data: { cumulative_threat_count: 1 } }),
+    ]
+    render(PipelineProgress, { props: { events, running: true, totalIterations: 3 } })
+    expect(screen.getByText('1 threat found')).toBeInTheDocument()
+  })
+
   it('shows iteration label while running', () => {
     const events = [evt('generate_threats', 'started', { iteration: 2 })]
     render(PipelineProgress, { props: { events, running: true, totalIterations: 3 } })

@@ -1065,6 +1065,10 @@ async def test_git_and_context_link_get_no_server_secrets(test_db, monkeypatch):
         assert "GIT_CONFIG_VALUE_0" not in env  # no PAT on this source
     assert calls[2][0][0] == "/fake/context-link"
     assert "PATH" in calls[2][1]["env"]
+    index_argv = calls[2][0]
+    assert index_argv[1] == "index"
+    assert index_argv[index_argv.index("--project-root") + 1] == str(mgr.clone_dir_for(source_id))
+    assert index_argv[index_argv.index("--db-path") + 1] == str(mgr.index_db_for(source_id))
 
 
 def test_subprocess_env_keeps_only_what_git_needs(monkeypatch):

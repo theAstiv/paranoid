@@ -46,6 +46,11 @@ describe('ModelCard', () => {
     expect(screen.getByText('12 threats')).toBeInTheDocument()
   })
 
+  it('says "1 threat" for a single threat (BB-65)', () => {
+    render(ModelCard, { props: { model: { ...baseModel, threat_count: 1 } } })
+    expect(screen.getByText('1 threat')).toBeInTheDocument()
+  })
+
   it('hides threat count when null', () => {
     render(ModelCard, { props: { model: { ...baseModel, threat_count: null } } })
     expect(screen.queryByText(/threats$/)).toBeNull()

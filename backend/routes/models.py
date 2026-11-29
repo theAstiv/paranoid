@@ -23,6 +23,11 @@ from backend.auth.dependencies import (
     require_role,
     visible_project_ids,
 )
+from backend.code.context_link import (
+    CodeContextUnavailable,
+    ContextLinkNotFoundError,
+    extract_code_context,
+)
 from backend.config import settings
 from backend.db import (
     crud,
@@ -59,8 +64,6 @@ from backend.image import (
     validate_diagram_set,
 )
 from backend.image.errors import DiagramValidationError
-from backend.mcp.client import MCPCodeExtractor
-from backend.mcp.errors import MCPBinaryNotFoundError
 from backend.models.api import (
     AnalyzeDescriptionResponse,
     CreateAssetRequest,
@@ -1288,25 +1291,37 @@ async def run_pipeline(
                 message=f"Extracting code context from '{source_row['name']}'...",
             ).to_sse_format()
             try:
-                async with MCPCodeExtractor(
-                    str(clone_dir_for(code_source_id)),
-                    db_path=str(index_db_for(code_source_id)),
-                ) as extractor:
-                    code_context = await extractor.extract_context(record["description"])
+                # Not --no-index: extract's incremental index is a no-op on an
+                # unchanged clone, rebuilds an index the temp dir lost on a
+                # restart, and re-parses what a context-link upgrade's
+                # migrations marked stale (route tables).
+                code_context = await extract_code_context(
+                    clone_dir_for(code_source_id),
+                    db_path=index_db_for(code_source_id),
+                    query=record["description"],
+                    repository=source_row["name"],
+                )
                 yield PipelineEvent(
                     step=PipelineStep.SUMMARIZE_CODE,
                     status="completed",
                     message=(
-                        f"Extracted {len(code_context.files)} code files "
-                        f"from '{source_row['name']}'"
+                        f"Extracted {len(code_context.files)} code files and "
+                        f"{len(code_context.routes)} routes from '{source_row['name']}'"
                     ),
                 ).to_sse_format()
-            except MCPBinaryNotFoundError as exc:
+            except ContextLinkNotFoundError as exc:
                 logger.warning("context-link binary not found, skipping code context: %s", exc)
                 yield PipelineEvent(
                     step=PipelineStep.SUMMARIZE_CODE,
                     status="failed",
                     message="context-link binary not found — continuing without code context.",
+                ).to_sse_format()
+            except CodeContextUnavailable as exc:
+                logger.warning("Code context unavailable for source %s: %s", code_source_id, exc)
+                yield PipelineEvent(
+                    step=PipelineStep.SUMMARIZE_CODE,
+                    status="failed",
+                    message=f"Code context unavailable — continuing without: {str(exc)[:200]}",
                 ).to_sse_format()
             except Exception as exc:
                 logger.warning(

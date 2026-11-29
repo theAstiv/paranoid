@@ -12,7 +12,7 @@ vi.mock('./lib/api.js', async (importOriginal) => {
 })
 
 import App from './App.svelte'
-import { getConfig, fetchMe } from './lib/api.js'
+import { getConfig, fetchMe, listNotifications, markNotificationRead } from './lib/api.js'
 import { menuOpen, notification, notify, currentUser, config } from './lib/stores.js'
 
 beforeEach(() => {
@@ -177,6 +177,56 @@ describe('App — instance Settings links are admin-only (BB-136)', () => {
     expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument()
     await fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
     expect(screen.getByRole('link', { name: 'Instance settings' })).toBeInTheDocument()
+  })
+})
+
+describe('App — notification clicks (BB-65)', () => {
+  const unread = {
+    id: 'n1', title: 'Alice replied to your comment on a threat', is_read: 0,
+    entity_type: 'comment', entity_id: 'c1', model_id: 'm1', comment_entity_type: 'threat',
+    created_at: new Date().toISOString(),
+  }
+
+  async function openBell(notifs) {
+    listNotifications.mockResolvedValue(notifs)
+    fetchMe.mockImplementation(async () => {
+      const user = { id: 'u-1', username: 'bob' }
+      currentUser.set(user)
+      return user
+    })
+    render(App)
+    await waitFor(() => expect(listNotifications).toHaveBeenCalled())
+    await tick()
+    await fireEvent.click(await screen.findByRole('button', { name: 'Notifications' }))
+  }
+
+  it('opens the page the notification is about, closes the panel and marks it read', async () => {
+    await openBell([unread])
+
+    await fireEvent.click(screen.getByText(unread.title))
+
+    await waitFor(() => expect(window.location.hash).toBe('#/models/m1/review'))
+    expect(get(menuOpen)).toBeNull()
+    expect(markNotificationRead).toHaveBeenCalledWith('n1')
+  })
+
+  it('still navigates from a notification that is already read', async () => {
+    await openBell([{ ...unread, is_read: 1, entity_type: 'model', entity_id: 'm2', model_id: 'm2' }])
+
+    await fireEvent.click(screen.getByText(unread.title))
+
+    await waitFor(() => expect(window.location.hash).toBe('#/models/m2'))
+    expect(markNotificationRead).not.toHaveBeenCalled()
+  })
+
+  it('stays put when the entity is gone', async () => {
+    await openBell([{ ...unread, entity_type: 'threat', model_id: null }])
+
+    await fireEvent.click(screen.getByText(unread.title))
+
+    await waitFor(() => expect(markNotificationRead).toHaveBeenCalledWith('n1'))
+    expect(window.location.hash).toBe('#/')
+    expect(get(menuOpen)).toBe('notif')
   })
 })
 

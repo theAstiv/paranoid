@@ -62,7 +62,6 @@ dependencies = [
     "fastembed>=0.4.2",
     "reportlab>=4.2.5",
     "python-multipart>=0.0.33",
-    "mcp>=1.3.1",
     "Pillow>=13.0.0",
     "aiofiles>=24.1.0",
     "click>=8.1.7",

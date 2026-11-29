@@ -1,17 +1,22 @@
 """Pre-flight checks run before the main pipeline.
 
-Two public entry points:
+Three public entry points:
   analyze_description_gaps()  — inspects the system description for completeness
+                                (its LLM schema also carries the contradictions list)
   analyze_assumptions_gaps()  — inspects the assumptions list for completeness
-  analyze_bundle()            — runs both in parallel, returns AnalyzeBundleResponse
+  analyze_bundle()            — runs both in parallel plus the deterministic
+                                contradiction check, returns AnalyzeBundleResponse
 
 Both run fast deterministic checks first and optionally call the LLM for a deeper
-pass. Both fall back gracefully to deterministic-only on provider error.
+pass. Both fall back gracefully to deterministic-only on provider error or
+malformed output; analyze_bundle() also does so when the LLM runs out of time.
 """
 
 import asyncio
 import logging
 import re
+
+from pydantic import ValidationError
 
 from backend.models.api import (
     AnalyzeAssumptionsResponse,
@@ -19,6 +24,11 @@ from backend.models.api import (
     AnalyzeDescriptionResponse,
     AssumptionsGap,
     DescriptionGap,
+)
+from backend.pipeline.contradictions import (
+    find_contradictions,
+    merge_contradictions,
+    verify_llm_contradictions,
 )
 from backend.providers.base import LLMProvider, ProviderError
 
@@ -136,8 +146,25 @@ Return a JSON object with this exact shape:
   "gaps": [
     { "field": "<topic>", "severity": "warning" | "error", "message": "<what is missing and why it matters>" }
   ],
-  "is_sufficient": true | false
+  "is_sufficient": true | false,
+  "contradictions": [
+    {
+      "kind": "hash_algorithm" | "transport_encryption" | "authentication" | "exposure" | "data_store" | "diagram_node" | "other",
+      "severity": "error" | "warning" | "info",
+      "left": { "source": "description" | "assumptions" | "diagram", "excerpt": "<verbatim quote>" },
+      "right": { "source": "description" | "assumptions" | "diagram", "excerpt": "<verbatim quote>" },
+      "message": "<why both cannot be true, 1 sentence>"
+    }
+  ]
 }
+
+Gaps concern the <description> only. The <assumptions> and <architecture_diagram>
+blocks, when present, are there for the contradictions list: statements in two
+inputs (or two parts of one) that cannot both be true, e.g. bcrypt vs MD5 for
+passwords, TLS everywhere vs an http:// URL, "no authentication" vs JWT, a component
+called internet-facing in one place and internal-only in another. Quote each excerpt
+verbatim from the source you name. Return an empty list when there are none; do not
+report omissions or differences in detail as contradictions.
 
 Identify gaps in these categories (only report genuine gaps, not minor omissions):
 - description: Is the overall description too vague or too short to threat-model?
@@ -154,25 +181,49 @@ is_sufficient=true when there are no error-severity gaps.\
 """
 
 
+def _description_prompt(description: str, assumptions: list[str], diagrams: list[str]) -> str:
+    parts = [f"<description>{description}</description>"]
+    if assumptions:
+        listed = "\n".join(f"- {a}" for a in assumptions)
+        parts.append(f"<assumptions>\n{listed}\n</assumptions>")
+    for diagram in diagrams:
+        parts.append(f"<architecture_diagram>\n{diagram}\n</architecture_diagram>")
+    return "\n".join(parts)
+
+
+def _deterministic_description_response(description: str) -> AnalyzeDescriptionResponse:
+    gaps = _deterministic_gaps(description)
+    return AnalyzeDescriptionResponse(
+        gaps=gaps, is_sufficient=not any(g.severity == "error" for g in gaps)
+    )
+
+
 async def analyze_description_gaps(
     description: str,
     provider: LLMProvider,
     temperature: float = 0.1,
+    assumptions: list[str] | None = None,
+    diagrams: list[str] | None = None,
 ) -> AnalyzeDescriptionResponse:
     """Analyze the system description for completeness gaps.
 
     Runs deterministic checks first. If no blocking issues are found, also
     calls the LLM for nuanced gap detection. Falls back gracefully to
-    deterministic-only results on provider error.
+    deterministic-only results on provider error or malformed output.
 
     Args:
         description: The user-provided system description.
         provider: LLM provider for enhanced analysis.
         temperature: Sampling temperature (low for consistent gap detection).
+        assumptions: Optional assumptions, sent only for the LLM's contradictions list.
+        diagrams: Optional Mermaid sources, sent only for the contradictions list.
 
     Returns:
-        AnalyzeDescriptionResponse with gaps list and is_sufficient flag.
+        AnalyzeDescriptionResponse with gaps, is_sufficient, and the LLM's
+        contradictions (only those whose quotes are found in their sources).
     """
+    assumptions = assumptions or []
+    diagrams = diagrams or []
     det_gaps = _deterministic_gaps(description)
 
     # Skip the LLM call when deterministic checks have already surfaced enough
@@ -185,7 +236,7 @@ async def analyze_description_gaps(
 
     try:
         result = await provider.generate_structured(
-            prompt=f"<description>{description}</description>",
+            prompt=_description_prompt(description, assumptions, diagrams),
             response_model=AnalyzeDescriptionResponse,
             temperature=temperature,
             shared_context=_ANALYZE_SYSTEM_PROMPT,
@@ -197,9 +248,14 @@ async def analyze_description_gaps(
             if (g.field, g.severity) not in det_fields:
                 merged.append(g)
         is_sufficient = not any(g.severity == "error" for g in merged)
-        return AnalyzeDescriptionResponse(gaps=merged, is_sufficient=is_sufficient)
+        contradictions = verify_llm_contradictions(
+            result.contradictions, description, assumptions, diagrams
+        )
+        return AnalyzeDescriptionResponse(
+            gaps=merged, is_sufficient=is_sufficient, contradictions=contradictions
+        )
 
-    except ProviderError as e:
+    except (ProviderError, ValidationError) as e:
         logger.warning(f"LLM gap analysis failed, using deterministic results only: {e}")
         is_sufficient = not has_errors
         return AnalyzeDescriptionResponse(gaps=det_gaps, is_sufficient=is_sufficient)
@@ -419,33 +475,83 @@ async def analyze_assumptions_gaps(
         is_sufficient = not any(g.severity == "error" for g in merged)
         return AnalyzeAssumptionsResponse(gaps=merged, is_sufficient=is_sufficient)
 
-    except ProviderError as e:
+    except (ProviderError, ValidationError) as e:
         logger.warning(f"LLM assumptions gap analysis failed, using deterministic results: {e}")
         return AnalyzeAssumptionsResponse(gaps=det_gaps, is_sufficient=not has_errors)
+
+
+def _deterministic_assumptions_response(assumptions: list[str]) -> AnalyzeAssumptionsResponse:
+    gaps = _deterministic_assumptions_gaps(assumptions)
+    return AnalyzeAssumptionsResponse(
+        gaps=gaps, is_sufficient=not any(g.severity == "error" for g in gaps)
+    )
 
 
 async def analyze_bundle(
     description: str,
     assumptions: list[str],
     provider: LLMProvider,
+    diagrams: list[str] | None = None,
+    llm_timeout: float | None = None,
 ) -> AnalyzeBundleResponse:
-    """Run description and assumptions gap analysis concurrently.
+    """Run description and assumptions gap analysis concurrently, plus the
+    contradiction check across description, assumptions and Mermaid diagrams.
 
     Args:
         description: System description text.
         assumptions: List of assumption strings.
         provider: LLM provider instance.
+        diagrams: Mermaid diagram sources (contradiction check only).
+        llm_timeout: Seconds to wait for the LLM calls; None waits for them.
+            A call still running then is cancelled and its part of the
+            response holds the deterministic results, with
+            ``llm_skipped="timeout"``.
 
     Returns:
-        AnalyzeBundleResponse combining both analyses.
+        AnalyzeBundleResponse combining both analyses and the contradictions.
     """
+    diagrams = diagrams or []
+    deterministic_contradictions = find_contradictions(description, assumptions, diagrams)
     desc_task = asyncio.create_task(
-        analyze_description_gaps(description=description, provider=provider)
+        analyze_description_gaps(
+            description=description,
+            provider=provider,
+            assumptions=assumptions,
+            diagrams=diagrams,
+        )
     )
     asmp_task = asyncio.create_task(
         analyze_assumptions_gaps(
             assumptions=assumptions, description=description, provider=provider
         )
     )
-    desc_result, asmp_result = await asyncio.gather(desc_task, asmp_task)
-    return AnalyzeBundleResponse(description=desc_result, assumptions=asmp_result)
+    done, pending = await asyncio.wait({desc_task, asmp_task}, timeout=llm_timeout)
+    llm_skipped = None
+    if pending:
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        llm_skipped = "timeout"
+        logger.warning(
+            "Pre-flight LLM check took longer than %ss; using deterministic results", llm_timeout
+        )
+
+    desc_result = (
+        desc_task.result()
+        if desc_task in done
+        else _deterministic_description_response(description)
+    )
+    asmp_result = (
+        asmp_task.result()
+        if asmp_task in done
+        else _deterministic_assumptions_response(assumptions)
+    )
+    contradictions = merge_contradictions(deterministic_contradictions, desc_result.contradictions)
+    # The merged list lives on the bundle; don't repeat the LLM's half of it here.
+    desc_result = desc_result.model_copy(update={"contradictions": []})
+    return AnalyzeBundleResponse(
+        description=desc_result,
+        assumptions=asmp_result,
+        contradictions=contradictions,
+        llm_skipped=llm_skipped,
+    )

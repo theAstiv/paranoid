@@ -28,7 +28,7 @@ paranoid run <description-file> [OPTIONS]
 | `--format` | `simple` | Output format: `simple` (JSON), `full` (JSON), `sarif`, `markdown`, `pdf` |
 | `-o`, `--output` | none | Write the result to this file (extension added for `sarif`/`markdown`/`pdf`). **Without `-o` no file is written**: every run is saved to the database, and the run prints `Saved as model <id>; export with 'paranoid models export <id> --format …'` |
 | `-d`, `--diagram` | — | Architecture diagram: `.png`, `.jpg` (vision), or `.mmd`/`.txt` (Mermaid text). Repeatable — up to 5 diagrams per run, each a named view (e.g. deployment, data flow) |
-| `--code` | — | Path to a local repo — grounded threats via context-link MCP |
+| `--code` | — | Path to a local repo — grounded threats via context-link (1.5.0+): its HTTP routes become the code summary's entry points, and the most relevant code (≤ 50 KB) goes to the summary. The index is kept in `<data>/code_index/` (beside `DEPS_CACHE_DIR`), not in the repo. Without context-link the run continues without code context |
 | `--enrich` | off | Generate attack trees + Gherkin test cases per threat after pipeline |
 | `--scoring-method` | `dread` | Risk scoring: `dread`, `cvss` (CVSS v3.1 base score instead) or `both`. The LLM proposes CVSS metrics; scores are always computed by the built-in calculator. Rule-engine and dependency threats get deterministic default vectors |
 | `--manifest` | — | `package.json` for dependency capability analysis (needs Semgrep, see [`paranoid deps`](#paranoid-deps)) |

@@ -18,10 +18,14 @@ from fastapi.staticfiles import StaticFiles
 from backend.config import API_KEY_FIELDS, VERSION, settings
 from backend.db.connection import DatabaseDirectoryError, db
 from backend.db.crud import delete_config_value, fail_interrupted_runs, get_config_value
-from backend.db.crud_activity import safe_notify_users
+from backend.db.crud_activity import notify_users
 from backend.db.crud_live_runs import fail_interrupted_sources, sweep_stale_runs
 from backend.db.crud_projects import list_members as list_project_members
-from backend.db.crud_staleness import find_stale_models, get_recently_notified_model_ids
+from backend.db.crud_staleness import (
+    claim_stale_notification,
+    find_stale_models,
+    release_stale_notification,
+)
 from backend.db.seed import load_all_seeds
 from backend.routes.analyze import router as analyze_router
 from backend.routes.auth import router as auth_router
@@ -138,23 +142,32 @@ async def _run_staleness_check() -> None:
     stale = await find_stale_models()
     if not stale:
         return
-    recently_notified = await get_recently_notified_model_ids(since_hours=23)
+    notified = 0
     for model in stale:
-        if model["id"] in recently_notified:
-            continue
         members = await list_project_members(model["project_id"])
         user_ids = [m["user_id"] for m in members]
         if not user_ids:
             continue
-        await safe_notify_users(
-            user_ids,
-            notification_type="model_stale",
-            title=f'Threat model "{model["title"]}" hasn\'t been updated in {model["days_stale"]} days',
-            entity_type="model",
-            entity_id=model["id"],
-        )
+        # Another loop (a second worker, or an overlapping check) may have
+        # announced this episode since the SELECT: the claim is the arbiter.
+        claimed_at = await claim_stale_notification(model["id"], model["updated_at"])
+        if claimed_at is None:
+            continue
+        try:
+            await notify_users(
+                user_ids,
+                notification_type="model_stale",
+                title=f'Threat model "{model["title"]}" hasn\'t been updated in {model["days_stale"]} days',
+                entity_type="model",
+                entity_id=model["id"],
+            )
+        except Exception as exc:
+            logger.warning(f"Failed to send staleness notifications for {model['id']}: {exc}")
+            await release_stale_notification(model["id"], claimed_at)
+            continue
+        notified += 1
     logger.info(
-        f"Staleness check: {len(stale)} stale models, notified for {len(stale) - len(recently_notified & {m['id'] for m in stale})}"
+        f"Staleness check: {len(stale)} stale models not yet announced, notified for {notified}"
     )
 
 
