@@ -60,6 +60,12 @@ describe('Library — model rows', () => {
     expect(screen.getByText('2 threats')).toBeInTheDocument()
   })
 
+  it('says "1 threat" for a single threat (BB-65)', async () => {
+    listModels.mockResolvedValue([{ ...modelA, threat_count: 1 }])
+    render(Library)
+    expect(await screen.findByText('1 threat')).toBeInTheDocument()
+  })
+
   it('expands a model and loads its threats', async () => {
     getModelThreats.mockResolvedValue([threatA, threatB])
     render(Library)

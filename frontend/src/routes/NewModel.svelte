@@ -34,12 +34,16 @@
   let llmAnalysisLoading = false
   let llmDescriptionGaps = []
   let llmAssumptionsGaps = []
+  let llmContradictions = []
+  let llmSkipped = null
   let _analyzeDebounceTimer = null
   let _analyzeController = null
 
   function _clearLlmResults() {
     llmDescriptionGaps = []
     llmAssumptionsGaps = []
+    llmContradictions = []
+    llmSkipped = null
     llmAnalysisLoading = false
   }
 
@@ -56,9 +60,11 @@
     const signal = _analyzeController.signal
     llmAnalysisLoading = true
     try {
-      const result = await analyzeBundle({ description: description.trim(), assumptions, framework, hasAi: hasAiComponents, signal })
+      const result = await analyzeBundle({ description: description.trim(), assumptions, mermaidDiagrams: mermaidTexts, framework, hasAi: hasAiComponents, signal })
       llmDescriptionGaps = result.description.gaps
       llmAssumptionsGaps = result.assumptions.gaps
+      llmContradictions = result.contradictions ?? []
+      llmSkipped = result.llm_skipped ?? null
     } catch (err) {
       if (err.name !== 'AbortError') console.warn('Pre-flight analysis failed:', err.message)
     } finally {
@@ -66,11 +72,17 @@
     }
   }
 
-  $: { description; assumptions; scheduleAnalysis() }
+  // Mermaid sources go to the contradiction check. A string key, so renaming a
+  // diagram (a new array, same texts) doesn't start another analysis.
+  $: mermaidTexts = diagramFiles.filter(d => d.kind === 'mermaid' && typeof d.text === 'string').map(d => d.text)
+  $: mermaidKey = mermaidTexts.join('\u0000')
+
+  $: { description; assumptions; mermaidKey; scheduleAnalysis() }
 
   $: strictBlocked = strictMode && (
     llmDescriptionGaps.some(g => g.severity === 'error') ||
-    llmAssumptionsGaps.some(g => g.severity === 'error')
+    llmAssumptionsGaps.some(g => g.severity === 'error') ||
+    llmContradictions.some(c => c.severity === 'error')
   )
 
   $: providerKeyMissing = (() => {
@@ -263,15 +275,23 @@
 
   // Flags a file Mermaid can't parse right in its row (BB-125). Informational: the
   // file is still sent, and the server rejects what is plainly not a diagram.
+  // The text is kept on the row for the pre-flight contradiction check.
   async function checkMermaidFile(file) {
-    let parseError = null
+    let text
     try {
-      parseError = await checkMermaidSource(await file.text())
+      text = await file.text()
     } catch {
       return
     }
+    let parseError = null
+    let checked = true
+    try {
+      parseError = await checkMermaidSource(text)
+    } catch {
+      checked = false
+    }
     // Look up by File identity: the row may have been renamed or removed meanwhile.
-    diagramFiles = diagramFiles.map(d => d.file === file ? { ...d, parseError } : d)
+    diagramFiles = diagramFiles.map(d => d.file === file ? { ...d, text, ...(checked ? { parseError } : {}) } : d)
   }
 
   function removeDiagramFile(index) {
@@ -581,7 +601,7 @@
         {/if}
 
         {#if description.trim().length >= 200}
-          <PreFlightPanel title="Description coverage (AI)" loading={llmAnalysisLoading} gaps={llmDescriptionGaps} collapsed={true} />
+          <PreFlightPanel title="Description coverage (AI)" loading={llmAnalysisLoading} gaps={llmDescriptionGaps} collapsed={true} {llmSkipped} />
         {/if}
       </div>
 
@@ -789,6 +809,7 @@
 
         {#if description.trim().length >= 200}
           <PreFlightPanel title="Assumptions coverage (AI)" loading={llmAnalysisLoading} gaps={llmAssumptionsGaps} />
+          <PreFlightPanel title="Consistency" loading={llmAnalysisLoading} gaps={[]} contradictions={llmContradictions} {llmSkipped} />
         {/if}
       </div>
 
@@ -902,11 +923,14 @@
           <dd class="text-c-text2">{assumptions.length > 0 ? assumptions.length + ' added' : '—'}</dd>
         </dl>
 
-        {#if llmDescriptionGaps.length > 0 || llmAssumptionsGaps.length > 0 || llmAnalysisLoading}
+        {#if llmDescriptionGaps.length > 0 || llmAssumptionsGaps.length > 0 || llmContradictions.length > 0 || llmAnalysisLoading}
           <div class="space-y-2 pt-2 border-t border-c-border">
             <p class="text-xs font-medium text-c-muted">Pre-flight analysis</p>
             <PreFlightPanel title="Description" loading={llmAnalysisLoading} gaps={llmDescriptionGaps} collapsed={llmDescriptionGaps.length === 0} />
             <PreFlightPanel title="Assumptions" loading={llmAnalysisLoading} gaps={llmAssumptionsGaps} collapsed={llmAssumptionsGaps.length === 0} />
+            {#if llmContradictions.length > 0 || llmAnalysisLoading}
+              <PreFlightPanel title="Consistency" loading={llmAnalysisLoading} gaps={[]} contradictions={llmContradictions} {llmSkipped} />
+            {/if}
           </div>
         {/if}
 
@@ -915,7 +939,7 @@
             class="mt-0.5 h-4 w-4 rounded border-c-border text-c-accent focus:ring-c-accent" />
           <label for="strict-mode" class="cursor-pointer">
             <p class="text-sm font-medium text-c-text2">Block run on error-severity gaps</p>
-            <p class="text-xs text-c-muted mt-0.5">When enabled, the Run button is disabled if the AI analysis found any error-severity gaps.</p>
+            <p class="text-xs text-c-muted mt-0.5">When enabled, the Run button is disabled if the AI analysis found any error-severity gaps or contradictions.</p>
           </label>
         </div>
 

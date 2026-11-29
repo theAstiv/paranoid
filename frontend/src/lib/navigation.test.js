@@ -1,5 +1,20 @@
 import { describe, it, expect } from 'vitest'
-import { isKnownRoute, pageTitle, screenLabel } from './navigation.js'
+import { isKnownRoute, notificationPath, pageTitle, screenLabel } from './navigation.js'
+
+describe('notificationPath (BB-65)', () => {
+  it.each([
+    [{ entity_type: 'model', model_id: 'm1' }, '/models/m1'],
+    [{ entity_type: 'threat', model_id: 'm1' }, '/models/m1/review'],
+    [{ entity_type: 'comment', model_id: 'm1', comment_entity_type: 'threat' }, '/models/m1/review'],
+    [{ entity_type: 'comment', model_id: 'm1', comment_entity_type: 'asset' }, '/models/m1'],
+    [{ entity_type: 'comment', model_id: 'm1', comment_entity_type: null }, '/models/m1'],
+    [{ entity_type: 'threat', model_id: null }, null],
+    [{ entity_type: 'project', entity_id: 'p1', model_id: null }, null],
+    [{ entity_type: null, model_id: null }, null],
+  ])('%j -> %s', (n, expected) => {
+    expect(notificationPath(n)).toBe(expected)
+  })
+})
 
 const PATHS = ['/', '/settings', '/models/new', '/models/:id', '/models/:id/review', '/threats/:id/attack-tree', '*']
 

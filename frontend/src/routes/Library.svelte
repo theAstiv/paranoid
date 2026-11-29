@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { listModels, getModelThreats, deleteModel } from '../lib/api.js'
   import { notify } from '../lib/stores.js'
+  import { plural } from '../lib/utils.js'
   import ThreatCard from '../components/ThreatCard.svelte'
 
   let models = []
@@ -93,7 +94,7 @@
             </div>
             <div class="flex items-center gap-3 text-xs text-c-faint flex-shrink-0">
               {#if m.threat_count != null}
-                <span class="font-mono">{m.threat_count} threats</span>
+                <span class="font-mono">{plural(m.threat_count, 'threat')}</span>
               {/if}
               <button
                 type="button"

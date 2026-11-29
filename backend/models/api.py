@@ -25,6 +25,8 @@ _MIN_DESCRIPTION_CHARS = 10
 # The longest system description accepted anywhere: the API, the wizard and the
 # CLI (BB-126; 2 MB used to be stored and then sent to the LLM on every step).
 MAX_DESCRIPTION_CHARS = 50_000
+_MAX_MERMAID_CHARS = 100 * 1024
+_MAX_TOTAL_MERMAID_CHARS = 200 * 1024
 
 
 def _require_visible_chars(value: str | None, field: str, minimum: int) -> str | None:
@@ -301,11 +303,43 @@ class DescriptionGap(BaseModel):
     message: str  # human-readable explanation of what is missing or ambiguous
 
 
+ContradictionSource = Literal["description", "assumptions", "diagram"]
+
+
+class ContradictionSide(BaseModel):
+    """One side of a contradiction: where the claim was made and what it says."""
+
+    source: ContradictionSource
+    # A short quote from that source. Empty when this side is the *absence* of
+    # something (e.g. a data store named in a diagram but not in the description).
+    excerpt: str
+
+
+class Contradiction(BaseModel):
+    """Two pre-flight inputs that make claims which cannot both be true.
+
+    Deterministic kinds (backend/pipeline/contradictions.py): hash_algorithm,
+    transport_encryption, authentication, exposure, data_store, diagram_node.
+    The LLM may also report "other".
+    """
+
+    kind: str
+    severity: Literal["error", "warning", "info"]
+    left: ContradictionSide
+    right: ContradictionSide
+    message: str
+
+
 class AnalyzeDescriptionResponse(BaseModel):
-    """Response body for POST /api/models/{model_id}/analyze."""
+    """Response body for POST /api/models/{model_id}/analyze.
+
+    Also the gap LLM's schema: ``contradictions`` is the one extra list the
+    pre-flight check asks for (D8), rather than a third LLM call.
+    """
 
     gaps: list[DescriptionGap]
     is_sufficient: bool  # True when len(errors) == 0
+    contradictions: list[Contradiction] = Field(default_factory=list)
 
 
 class AssumptionsGap(BaseModel):
@@ -338,6 +372,20 @@ class AnalyzeBundleRequest(BaseModel):
     assumptions: list[str] = Field(default_factory=list, max_length=200)
     framework: Framework = Framework.STRIDE
     has_ai_components: bool = False
+    # Mermaid diagram sources from the wizard, for the contradiction check.
+    # Limits match backend/image/validation.py (not imported: it pulls in Pillow).
+    mermaid_diagrams: list[str] = Field(default_factory=list, max_length=5)
+
+    @field_validator("mermaid_diagrams")
+    @classmethod
+    def _cap_mermaid_size(cls, value: list[str]) -> list[str]:
+        if any(len(d) > _MAX_MERMAID_CHARS for d in value):
+            raise ValueError(f"each Mermaid diagram must be at most {_MAX_MERMAID_CHARS} chars")
+        if sum(len(d) for d in value) > _MAX_TOTAL_MERMAID_CHARS:
+            raise ValueError(
+                f"Mermaid diagrams must total at most {_MAX_TOTAL_MERMAID_CHARS} chars"
+            )
+        return value
 
 
 class AnalyzeBundleResponse(BaseModel):
@@ -345,3 +393,8 @@ class AnalyzeBundleResponse(BaseModel):
 
     description: AnalyzeDescriptionResponse
     assumptions: AnalyzeAssumptionsResponse
+    # Deterministic contradictions merged with the LLM's (deduplicated).
+    contradictions: list[Contradiction] = Field(default_factory=list)
+    # "timeout" when the LLM pass ran past its budget and the response holds
+    # only the deterministic results for the part that didn't finish.
+    llm_skipped: Literal["timeout"] | None = None

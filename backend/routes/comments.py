@@ -3,6 +3,7 @@
 import logging
 from typing import Annotated
 
+import aiosqlite
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from backend.auth.dependencies import get_current_user, require_role
@@ -48,8 +49,11 @@ async def create_comment(
     if body.entity_type is not None:
         await _require_valid_entity(model_id, body.entity_type, body.entity_id)
 
+    parent = None
     if body.parent_id is not None:
-        await _require_valid_parent(model_id, body.parent_id, body.entity_type, body.entity_id)
+        parent = await _require_valid_parent(
+            model_id, body.parent_id, body.entity_type, body.entity_id
+        )
 
     created = await crud_comments.create_comment(
         threat_model_id=model_id,
@@ -71,14 +75,27 @@ async def create_comment(
         action="created",
         details={"threat_model_id": model_id},
     )
+    actor = user.get("display_name") or user.get("username", "Someone")
+    on_entity = f" on a {body.entity_type}" if body.entity_type else ""
+    reply_to = await _reply_recipient(parent, user["id"], project_id)
     assignees = await crud_comments.list_assignees(model_id)
+    # The parent's author gets the reply notice instead of the generic one,
+    # never both, even when they're also assigned (BB-65).
     await crud_activity.safe_notify_users(
-        {a["user_id"] for a in assignees if a["user_id"] != user["id"]},
+        {a["user_id"] for a in assignees if a["user_id"] not in (user["id"], reply_to)},
         notification_type="comment_added",
-        title=f"{user.get('display_name') or user.get('username', 'Someone')} commented{f' on a {body.entity_type}' if body.entity_type else ''}",
+        title=f"{actor} commented{on_entity}",
         entity_type="comment",
         entity_id=created["id"],
     )
+    if reply_to is not None:
+        await crud_activity.safe_notify_users(
+            {reply_to},
+            notification_type="comment_reply",
+            title=f"{actor} replied to your comment{on_entity}",
+            entity_type="comment",
+            entity_id=created["id"],
+        )
     return created
 
 
@@ -216,12 +233,38 @@ async def _require_valid_entity(
         )
 
 
+async def _reply_recipient(
+    parent: dict | None, actor_id: str, project_id: str | None
+) -> str | None:
+    """Who a reply should notify: the parent comment's author, unless that's the
+    replier, the author's account is gone, or (with auth on) they have left the
+    project and can no longer open the thread."""
+    if parent is None:
+        return None
+    author_id = parent.get("user_id")
+    if not author_id or author_id == actor_id:
+        return None
+
+    from backend.config import settings
+
+    if settings.paranoid_require_auth and project_id is not None:
+        # Best-effort like the notification itself: the comment is already saved.
+        try:
+            role = await crud_projects.get_user_role_in_project(project_id, author_id)
+        except aiosqlite.Error:
+            logger.warning("Failed to check the replied-to author's membership", exc_info=True)
+            return None
+        if role is None:
+            return None
+    return author_id
+
+
 async def _require_valid_parent(
     model_id: str,
     parent_id: str,
     entity_type: str | None = None,
     entity_id: str | None = None,
-) -> None:
+) -> dict:
     parent = await crud_comments.get_comment(parent_id)
     if parent is None or parent["threat_model_id"] != model_id:
         raise HTTPException(
@@ -238,6 +281,7 @@ async def _require_valid_parent(
             status_code=422,
             detail="Replies must belong to the same entity as the parent comment",
         )
+    return parent
 
 
 async def _require_project_member(model_id: str, user_id: str) -> None:
