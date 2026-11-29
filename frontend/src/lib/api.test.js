@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   getModel, getConfig, login, subscribeToRun, followRun, getModelDiagram, downloadExport, formatErrorDetail,
+  listModelVersions, getModelVersion, compareVersions,
 } from './api.js'
 import { getStoredToken, setStoredToken } from './stores.js'
 
@@ -54,6 +55,30 @@ describe('getModelDiagram()', () => {
 
     expect(result).toEqual({ id: 'd1', content: 'aGVsbG8=' })
     expect(fetchMock.mock.calls[0][0]).toContain('/models/m1/diagrams/d1')
+  })
+})
+
+describe('model version routes', () => {
+  it('lists versions and reads one by number', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse([]))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await listModelVersions('m1')
+    await getModelVersion('m1', 3)
+
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/models/m1/versions')
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/models/m1/versions/3')
+  })
+
+  it('diffs a version against current by default, or against another version', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ summary: {} }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await compareVersions('m1', 2)
+    await compareVersions('m1', 2, 4, 0.8)
+
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/models/m1/diff?base_version=2&head_version=current&threshold=0.75')
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/models/m1/diff?base_version=2&head_version=4&threshold=0.8')
   })
 })
 
