@@ -98,15 +98,18 @@ python scripts/codeql_check.py --refresh-baseline    # rebuild the cached base r
   with a process-scoped `PSExecutionPolicyPreference=Bypass`; nothing outside
   that run changes.
 
-**Pre-push hook.** `python scripts/install_hooks.py` copies
-`scripts/hooks/pre-push` into the repo's hooks dir (`git rev-parse --git-path
-hooks`, so `core.hooksPath` is honoured; worktrees share one hooks dir, so
-installing from any of them covers all). It scans the commit being pushed,
-not your working tree. It refuses to replace a different `pre-push`
-(such as the test-suite hook from `scripts/install-hooks.sh`) unless you pass
-`--force`; `--uninstall` removes it. The hook blocks a push only on new alerts;
-if the check fails to run it warns and lets the push through.
-`SKIP_CODEQL=1 git push` skips it.
+**Pre-push hook.** The repo's `pre-push` hook (`scripts/git-hooks/pre-push`)
+runs the full test suite and then this check. Install both hooks with
+`python scripts/install_hooks.py` (or `scripts/install-hooks.sh` /
+`scripts\install-hooks.bat`, which call it). It copies them into the repo's
+hooks dir (`git rev-parse --git-path hooks`, so `core.hooksPath` is honoured;
+worktrees share one hooks dir, so installing from any of them covers all).
+Re-running it replaces an older copy of these hooks; it refuses to replace a
+hook that isn't one of ours unless you pass `--force`, and `--uninstall`
+removes them. The CodeQL step scans the commit being pushed, not your working
+tree, and blocks a push only on new alerts; if the check fails to run it warns
+and lets the push through. `SKIP_CODEQL=1 git push` skips the CodeQL step only;
+`git push --no-verify` skips the whole hook.
 
 When it scans is set by `PARANOID_CODEQL_ON`:
 
