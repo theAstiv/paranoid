@@ -6,10 +6,23 @@ assumptions and gaps, so its reports had no assets, flows, trust boundaries,
 attack trees, test cases, dependency findings or diagrams (B1, BB-69).
 """
 
+import json
 from typing import Any
 
 from backend.db import crud
 from backend.db.gap_utils import decode_gap_summaries
+from backend.export.context_diagram import routes_from_code_summary, split_generated_diagram
+
+
+def stored_code_routes(model: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
+    """The code routes saved with a ``threat_models`` row's code summary, and their total."""
+    raw = model.get("code_summary")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = None
+    return routes_from_code_summary(raw)
 
 
 async def gather_report_inputs(model: dict[str, Any], status: str | None = None) -> dict[str, Any]:
@@ -17,8 +30,14 @@ async def gather_report_inputs(model: dict[str, Any], status: str | None = None)
 
     ``model`` is a ``threat_models`` row. ``status`` limits the threats (and so
     their attack trees and test cases) to one review status.
+
+    A saved edit of the context diagram (B2) is taken out of ``diagrams`` and
+    passed as ``edited_context_diagram``, so a report shows one context
+    diagram, the user's, instead of it plus a regenerated near-copy.
     """
     model_id = model["id"]
+    diagrams, edited = split_generated_diagram(await crud.list_model_diagrams(model_id))
+    code_routes, route_count = stored_code_routes(model)
     threats = await crud.list_threats(model_id, status=status)
 
     attack_trees: dict[str, dict[str, Any]] = {}
@@ -49,5 +68,8 @@ async def gather_report_inputs(model: dict[str, Any], status: str | None = None)
         "test_suites": test_suites or None,
         "gap_summaries": decode_gap_summaries(model.get("gap_summaries")) or None,
         "dependency_scans": await crud.list_dependency_scans(model_id) or None,
-        "diagrams": await crud.list_model_diagrams(model_id) or None,
+        "diagrams": diagrams or None,
+        "code_routes": code_routes or None,
+        "route_count": route_count or None,
+        "edited_context_diagram": (edited or {}).get("content") or None,
     }

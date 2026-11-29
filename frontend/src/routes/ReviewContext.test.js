@@ -23,7 +23,18 @@ vi.mock('../lib/api.js', () => ({
   subscribeToExtract: vi.fn(() => vi.fn()),
   getActiveRun: vi.fn(),
   followRun: vi.fn(() => vi.fn()),
+  getContextDiagram: vi.fn(),
+  saveGeneratedDiagram: vi.fn(),
 }))
+
+vi.mock('mermaid', () => ({
+  default: {
+    initialize: vi.fn(),
+    render: vi.fn(async () => ({ svg: '<svg></svg>' })),
+    registerLayoutLoaders: vi.fn(),
+  },
+}))
+vi.mock('@mermaid-js/layout-elk', () => ({ default: [] }))
 
 vi.mock('../lib/stores.js', async (importOriginal) => {
   const actual = await importOriginal()
@@ -35,9 +46,9 @@ import {
   createAsset, updateAsset, deleteAsset,
   createFlow, deleteFlow,
   createTrustBoundary, deleteTrustBoundary,
-  subscribeToExtract, getActiveRun, followRun,
+  subscribeToExtract, getActiveRun, followRun, getContextDiagram,
 } from '../lib/api.js'
-import { notify } from '../lib/stores.js'
+import { notify, currentProject, currentUser } from '../lib/stores.js'
 
 const baseModel = { id: 'm1', title: 'Payments Service' }
 const assetA = { id: 'a1', name: 'User DB', description: 'Stores user records', type: 'Asset' }
@@ -53,6 +64,11 @@ beforeEach(() => {
   subscribeToExtract.mockReturnValue(vi.fn())
   getActiveRun.mockResolvedValue({ active_run: null })
   followRun.mockReturnValue(vi.fn())
+  getContextDiagram.mockResolvedValue({
+    source: 'flowchart LR\n    n1["API"]\n', route_count: 0, routes_shown: 0, edited: null,
+  })
+  currentProject.set(null)
+  currentUser.set(null)
 })
 
 describe('ReviewContext — loading', () => {
@@ -359,5 +375,51 @@ describe('ReviewContext — a run in progress (BB-129)', () => {
 
     await waitFor(() => expect(screen.getByText(/A re-run is in progress/)).toBeInTheDocument())
     expect(screen.getByText('User DB')).toBeInTheDocument()
+  })
+})
+
+describe('ReviewContext — Diagram tab (B2)', () => {
+  it('switches between the context lists and the diagram', async () => {
+    getModelAssets.mockResolvedValue([assetA])
+    render(ReviewContext, { props: { params: { id: 'm1' } } })
+    await waitFor(() => expect(screen.getByText('User DB')).toBeInTheDocument())
+    expect(screen.getByRole('tab', { name: 'Context' })).toHaveAttribute('aria-selected', 'true')
+    expect(getContextDiagram).not.toHaveBeenCalled()
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Diagram' }))
+
+    expect(screen.getByRole('tab', { name: 'Diagram' })).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(getContextDiagram).toHaveBeenCalledWith('m1'))
+    expect(screen.queryByText('User DB')).toBeNull()
+    await waitFor(() => expect(screen.getByRole('button', { name: /Edit/ })).toBeInTheDocument())
+
+    await fireEvent.keyDown(screen.getByRole('tab', { name: 'Diagram' }), { key: 'ArrowLeft' })
+    expect(screen.getByRole('tab', { name: 'Context' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('User DB')).toBeInTheDocument()
+  })
+
+  it('a viewer sees the diagram but no Edit', async () => {
+    getModel.mockResolvedValue({ ...baseModel, project_id: 'p1' })
+    currentProject.set({ id: 'p1', member_role: 'viewer' })
+    currentUser.set({ id: 'u1', is_admin: false })
+    render(ReviewContext, { props: { params: { id: 'm1' } } })
+    await waitFor(() => expect(screen.getByText('Payments Service')).toBeInTheDocument())
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Diagram' }))
+
+    await waitFor(() => expect(screen.getByText('Context diagram')).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: /Edit/ })).toBeNull()
+  })
+
+  it('an editor of the project gets Edit', async () => {
+    getModel.mockResolvedValue({ ...baseModel, project_id: 'p1' })
+    currentProject.set({ id: 'p1', member_role: 'editor' })
+    currentUser.set({ id: 'u1', is_admin: false })
+    render(ReviewContext, { props: { params: { id: 'm1' } } })
+    await waitFor(() => expect(screen.getByText('Payments Service')).toBeInTheDocument())
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Diagram' }))
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /Edit/ })).toBeInTheDocument())
   })
 })

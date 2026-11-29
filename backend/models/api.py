@@ -198,6 +198,16 @@ class UpdateTrustBoundaryRequest(BaseModel):
     purpose: str | None = None
 
 
+class SaveDiagramRequest(BaseModel):
+    """Request body for PUT /api/models/{model_id}/diagrams/generated.
+
+    The character cap is a cheap first check; the route then applies the
+    uploaded-Mermaid rules (bytes, UTF-8, diagram type) and the set's limits.
+    """
+
+    content: str = Field(..., max_length=_MAX_MERMAID_CHARS)
+
+
 ExportFormat = Literal["markdown", "pdf", "sarif", "json"]
 
 ProjectRole = Literal["owner", "editor", "viewer"]

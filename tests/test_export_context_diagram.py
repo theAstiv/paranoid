@@ -3,7 +3,15 @@
 from itertools import permutations
 
 from backend.export._common import mermaid_label
-from backend.export.context_diagram import context_to_mermaid
+from backend.export.context_diagram import (
+    MAX_ROUTE_NODES,
+    MAX_STORED_ROUTES,
+    context_to_mermaid,
+    routes_from_code_summary,
+    split_generated_diagram,
+    stored_routes,
+)
+from backend.models.extended import CodeRoute
 
 
 ASSETS = [
@@ -85,6 +93,144 @@ def test_a_hostile_name_cannot_break_out_of_its_label():
     for line in lines[1:]:
         # Only the label delimiters themselves are raw quotes.
         assert line.count('"') == 2
+
+
+ROUTES = [
+    {"method": "post", "path": "/login", "handler": "auth.login", "file": "app.py", "line": 12},
+    {"method": "GET", "path": "/health"},
+    {"method": "GET", "path": "/health"},  # the same route twice: drawn once
+    {"method": "GET", "path": "/users/{id}", "handler": "users.get"},
+]
+
+GOLDEN_WITH_ROUTES = """flowchart LR
+    n1["API"]
+    n2(["Customer"])
+    n3["Stripe"]
+    n4["User DB"]
+    subgraph routes["Code entry points: 3 routes"]
+        r1[/"GET /health"/]
+        r2[/"POST /login → auth.login"/]
+        r3[/"GET /users/{id} → users.get"/]
+    end
+    callers(["External callers"])
+    n1 -->|"Charges cards"| n3
+    n1 -->|"Reads profiles"| n4
+    n2 -->|"Logs in over HTTPS"| n1
+    n1 -.-|"Internet edge"| n2
+    callers -.-|"Untrusted input"| routes
+    routes -->|"handled by"| n1
+    linkStyle 3,4 stroke:#d97706,stroke-width:2px,stroke-dasharray:5 4
+"""
+
+
+def test_routes_become_an_entry_point_subgraph_matching_the_snapshot():
+    assert context_to_mermaid(ASSETS, FLOWS, BOUNDARIES, routes=ROUTES) == GOLDEN_WITH_ROUTES
+
+
+def test_route_order_does_not_change_the_output():
+    for routes in permutations(ROUTES):
+        assert context_to_mermaid(ASSETS, FLOWS, BOUNDARIES, routes=list(routes)) == (
+            GOLDEN_WITH_ROUTES
+        )
+
+
+def test_routes_accept_coderoute_models():
+    models = [CodeRoute(**r) for r in ROUTES]
+    assert context_to_mermaid(ASSETS, FLOWS, BOUNDARIES, routes=models) == GOLDEN_WITH_ROUTES
+
+
+def test_routes_cap_at_fifteen_with_a_more_node():
+    routes = [{"method": "GET", "path": f"/r/{i:02d}"} for i in range(MAX_ROUTE_NODES + 5)]
+
+    out = context_to_mermaid([], [], [], routes=routes)
+
+    lines = out.splitlines()
+    route_nodes = [line.strip() for line in lines if line.strip().startswith("r")]
+    assert len(route_nodes) == MAX_ROUTE_NODES + 1
+    assert route_nodes[0] == 'r1[/"GET /r/00"/]'
+    assert route_nodes[MAX_ROUTE_NODES - 1] == f'r{MAX_ROUTE_NODES}[/"GET /r/14"/]'
+    assert route_nodes[-1] == f'r{MAX_ROUTE_NODES + 1}[/"+5 more routes"/]'
+    assert 'subgraph routes["Code entry points: 15 of 20 routes"]' in lines[1]
+    # Routes alone still give a diagram, with no handler link (no entry component).
+    assert "handled by" not in out
+    assert lines[-1].endswith("stroke-dasharray:5 4")
+    assert lines[-1].startswith("    linkStyle 0 ")
+
+
+def test_a_stored_route_count_beyond_the_list_is_reported():
+    out = context_to_mermaid([], [], [], routes=ROUTES, route_count=140)
+    assert "Code entry points: 3 of 140 routes" in out
+    assert 'r4[/"+137 more routes"/]' in out
+
+
+def test_the_entry_component_prefers_boundaries_then_flows():
+    assets = [
+        {"name": "Web", "type": "Asset"},
+        {"name": "Worker", "type": "Asset"},
+        {"name": "User", "type": "Entity"},
+    ]
+    flows = [
+        {"source_entity": "User", "target_entity": "Worker"},
+        {"source_entity": "User", "target_entity": "Worker", "flow_description": "jobs"},
+    ]
+    route = [{"method": "GET", "path": "/"}]
+    # n1 User, n2 Web, n3 Worker. Flows alone point at Worker...
+    assert 'routes -->|"handled by"| n3' in context_to_mermaid(assets, flows, [], routes=route)
+    # ...but one boundary between the user and Web outweighs them.
+    boundary = [{"source_entity": "Web", "target_entity": "User", "purpose": "edge"}]
+    out = context_to_mermaid(assets, flows, boundary, routes=route)
+    assert 'routes -->|"handled by"| n2' in out
+    # A boundary between two internal components says nothing about the entry.
+    inner = [{"source_entity": "Web", "target_entity": "Worker", "purpose": "vpc"}]
+    assert 'routes -->|"handled by"| n3' in context_to_mermaid(assets, flows, inner, routes=route)
+
+
+def test_a_hostile_route_cannot_break_out_of_its_label():
+    out = context_to_mermaid(
+        [], [], [], routes=[{"method": "GET", "path": '/x"/] --> evil["pwn', "handler": "h|"}]
+    )
+    route_line = next(line for line in out.splitlines() if line.strip().startswith("r1"))
+    assert route_line.strip() == 'r1[/"GET /x#34;/] --#62; evil[#34;pwn → h#124;"/]'
+    assert route_line.count('"') == 2
+
+
+def test_stored_routes_round_trip_sorted_capped_and_counted():
+    routes = [{"method": "get", "path": f"/r/{i:03d}"} for i in range(MAX_STORED_ROUTES + 10)][::-1]
+
+    saved = stored_routes(routes)
+
+    assert saved["route_count"] == MAX_STORED_ROUTES + 10
+    assert len(saved["routes"]) == MAX_STORED_ROUTES
+    assert saved["routes"][0] == {
+        "method": "GET",
+        "path": "/r/000",
+        "handler": None,
+        "file": "",
+        "line": 0,
+        "framework": None,
+    }
+    rows, total = routes_from_code_summary({"tech_stack": [], **saved})
+    assert rows == saved["routes"]
+    assert total == MAX_STORED_ROUTES + 10
+
+
+def test_routes_from_a_summary_without_routes_are_empty():
+    assert routes_from_code_summary(None) == ([], 0)
+    assert routes_from_code_summary({"tech_stack": []}) == ([], 0)
+    assert routes_from_code_summary({"routes": "nope"}) == ([], 0)
+    assert routes_from_code_summary({"routes": [{"method": "GET"}, 5]}) == ([], 0)
+
+
+def test_split_generated_diagram_takes_only_the_mermaid_row_named_generated():
+    rows = [
+        {"name": "arch", "kind": "mermaid"},
+        {"name": "generated", "kind": "png"},
+        {"name": "generated", "kind": "mermaid", "content": "graph TD"},
+    ]
+    others, edited = split_generated_diagram(rows)
+    assert edited is rows[2]
+    assert others == rows[:2]
+    assert split_generated_diagram(None) == ([], None)
 
 
 def test_mermaid_label_escapes_collapses_and_truncates():

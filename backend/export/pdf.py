@@ -61,6 +61,9 @@ def export_pdf(
     gap_summaries: list[str] | None = None,
     dependency_scans: list[dict[str, Any]] | None = None,
     diagrams: list[dict[str, Any]] | None = None,
+    code_routes: list[dict[str, Any]] | None = None,
+    route_count: int | None = None,
+    edited_context_diagram: str | None = None,
 ) -> bytes:
     """Export threats to PDF format.
 
@@ -84,6 +87,10 @@ def export_pdf(
                   Images are embedded; Mermaid is shown as source (no renderer
                   here, see Decision 11). A context diagram generated from
                   assets/flows/trust_boundaries follows them.
+        code_routes / route_count: HTTP routes from the code source, drawn as
+                  entry points in the context diagram (see export_markdown).
+        edited_context_diagram: The user's saved edit, shown instead of the
+                  generated context diagram; the caller leaves it out of ``diagrams``.
 
     Returns:
         PDF content as bytes, ready to write to a .pdf file.
@@ -163,21 +170,26 @@ def export_pdf(
         story.append(Spacer(1, 10))
 
     # --- Diagrams: the uploaded ones, then one generated from the context (BB-69) ---
-    context_source = context_to_mermaid(assets, flows, trust_boundaries)
+    edited = (edited_context_diagram or "").strip()
+    context_source = edited or context_to_mermaid(
+        assets, flows, trust_boundaries, routes=code_routes, route_count=route_count
+    )
     if diagrams or context_source:
         story.append(Paragraph("Diagrams", styles["h2"]))
         story.append(Spacer(1, 6))
         for diagram in diagrams or []:
             story.extend(_diagram_flowables(diagram, styles, doc.width))
         if context_source:
-            story.append(Paragraph("Context diagram (generated, Mermaid)", styles["h3"]))
-            story.append(
-                Paragraph(
-                    "Drawn from the assets, data flows and trust boundaries below. "
-                    "Dotted links are trust boundaries.",
-                    styles["body"],
-                )
+            heading = "edited" if edited else "generated"
+            story.append(Paragraph(f"Context diagram ({heading}, Mermaid)", styles["h3"]))
+            note = (
+                "Generated from the context, then edited in Review Context and saved as an "
+                "input diagram. It may differ from the tables below."
+                if edited
+                else "Drawn from the assets, data flows and trust boundaries below. "
+                "Dotted links are trust boundaries."
             )
+            story.append(Paragraph(note, styles["body"]))
             story.append(Spacer(1, 3))
             story.extend(_code_lines(context_source, styles))
             story.append(Spacer(1, 8))

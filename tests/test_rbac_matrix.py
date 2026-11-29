@@ -107,6 +107,10 @@ ROUTES = [
     Route("GET", "/api/models/{model}/dependencies", "viewer"),
     Route("GET", "/api/models/{model}/diagrams", "viewer"),
     Route("GET", "/api/models/{model}/diagrams/{diagram}", "viewer"),
+    Route("GET", "/api/models/{model}/context-diagram", "viewer"),
+    Route(
+        "PUT", "/api/models/{model}/diagrams/generated", "editor", {"content": "graph TD\nA-->B"}
+    ),
     # --- code source (BB-19) ---
     Route(
         "POST",
