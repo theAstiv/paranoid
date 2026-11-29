@@ -9,6 +9,7 @@ which adds the context diff from backend/db/context_diff.py).
 
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
@@ -99,6 +100,7 @@ def compare_threat_lists(
     base: list[dict[str, Any]],
     head: list[dict[str, Any]],
     match_threshold: float = _DEFAULT_MATCH_THRESHOLD,
+    embed: Callable[[str], list[float]] | None = None,
 ) -> ThreatListDiff:
     """Classify every threat of two lists as added, removed, changed or unchanged.
 
@@ -107,14 +109,14 @@ def compare_threat_lists(
     Threats with similarity >= match_threshold are paired; within a pair,
     "changed" means a DREAD delta or significant description divergence.
     Threats are row dicts as crud.list_threats returns them (or a version
-    snapshot holds them).
+    snapshot holds them). embed defaults to vectors.embed_text.
     """
     result = ThreatListDiff(base_count=len(base), head_count=len(head))
     if not base and not head:
         return result
 
     try:
-        entries = _diff_by_embeddings(base, head, match_threshold)
+        entries = _diff_by_embeddings(base, head, match_threshold, embed or embed_text)
     except (ValueError, RuntimeError) as exc:
         logger.warning(f"Embedding diff failed ({exc}), falling back to text diff")
         entries = _diff_by_text(base, head, match_threshold)
@@ -203,9 +205,10 @@ def _diff_by_embeddings(
     base: list[dict[str, Any]],
     head: list[dict[str, Any]],
     threshold: float,
+    embed: Callable[[str], list[float]],
 ) -> list[ThreatDiffEntry]:
-    base_embs = [(t, embed_text(_threat_text(t))) for t in base]
-    head_embs = [(t, embed_text(_threat_text(t))) for t in head]
+    base_embs = [(t, embed(_threat_text(t))) for t in base]
+    head_embs = [(t, embed(_threat_text(t))) for t in head]
 
     # Greedy best-match: for each head threat, find the unmatched base threat
     # with the highest cosine similarity above the threshold.
