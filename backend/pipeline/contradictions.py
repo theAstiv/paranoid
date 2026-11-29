@@ -228,18 +228,16 @@ def _data_store_mismatches(sources: dict[ContradictionSource, list[str]]) -> lis
 
 # ── Mermaid node labels ───────────────────────────────────────────────────────
 
-# Every pattern below runs on user-supplied diagram text, so each is written to
-# match in linear time (CodeQL py/polynomial-redos): no two adjacent quantifiers
-# can match the same character, and the node id and its shape are matched in
-# two anchored steps instead of one pattern retried at every offset.
+# Everything here runs on user-supplied diagram text, so it must run in linear
+# time (CodeQL py/polynomial-redos). The patterns have no two adjacent
+# quantifiers that can match the same character, and a node's shape is parsed
+# by hand (_node_label) rather than by a pattern retried at every word.
 _EDGE_LABEL = re.compile(r"\|[^|\n]*\|")
 _WORD = re.compile(r"[\w-]+")
-_NODE_SHAPE = re.compile(
-    r"[ \t]*"
-    r"(?:\[\[|\[\(|\(\(|\(\[|\[/|\[\\|\{\{|\[|\(|\{|>)"
-    r"([^\[\](){}\n|]+)"
-    r"(?:\]\]|\)\]|\)\)|\]\)|\]|\)|\})"
-)
+# Longest first, so "[[" wins over "[".
+_SHAPE_OPENERS = ("[[", "[(", "((", "([", "[/", "[\\", "{{", "[", "(", "{", ">")
+_SHAPE_CLOSERS = ("]]", ")]", "))", "])", "]", ")", "}")
+_LABEL_END = frozenset("[](){}\n|")
 _PARTICIPANT = re.compile(r"(?:participant|actor)\s+(\S+)(?:\s+as\s+(\S.*))?", re.I)
 _SKIP_LINE = re.compile(
     r"^\s*(?:%%|classDef\b|class\b|style\b|linkStyle\b|click\b|subgraph\b|end\b|direction\b|note\b)",
@@ -251,6 +249,35 @@ _LABEL_STRIP = "\"' /\\"
 _STOPWORDS = frozenset({"the", "and", "for", "from", "with", "via", "into", "our"})
 
 
+def _node_label(line: str, pos: int) -> tuple[str | None, int]:
+    """Read a node shape at ``pos`` (just after its id): its label, and where to go on.
+
+    ``a[Web App]`` read from just after ``a`` gives ``("Web App", 10)``. With no
+    shape the label is None. With an unclosed one the scan resumes at the last
+    word of the would-be label (``b`` in ``a[x --> b[Real]``): that is the only
+    place a node can start, since any other shape starting inside the label
+    would stop where it did and fail the same way. Skipping the rest keeps the
+    whole line linear.
+    """
+    while pos < len(line) and line[pos] in " \t":
+        pos += 1
+    opener = next((o for o in _SHAPE_OPENERS if line.startswith(o, pos)), None)
+    if opener is None:
+        return None, pos
+    start = end = pos + len(opener)
+    while end < len(line) and line[end] not in _LABEL_END:
+        end += 1
+    closer = next((c for c in _SHAPE_CLOSERS if line.startswith(c, end)), None)
+    if end == start or closer is None:
+        resume = end
+        while resume > start and line[resume - 1] in " \t":
+            resume -= 1
+        while resume > start and (line[resume - 1].isalnum() or line[resume - 1] in "_-"):
+            resume -= 1
+        return None, resume
+    return line[start:end], end + len(closer)
+
+
 def _flowchart_labels(line: str) -> list[str]:
     """Labels of the nodes declared on one flowchart line, e.g. ``a[Web App]``."""
     labels: list[str] = []
@@ -259,11 +286,10 @@ def _flowchart_labels(line: str) -> list[str]:
         pos = word.end()
         if not (word.group()[0].isalpha() or word.group()[0] == "_"):
             continue
-        shape = _NODE_SHAPE.match(line, pos)
-        if shape is not None:
-            labels.append(shape.group(1))
-            # Skip the label so its words aren't read as node ids.
-            pos = shape.end()
+        # Resuming past the label also keeps its words from being read as node ids.
+        label, pos = _node_label(line, pos)
+        if label is not None:
+            labels.append(label)
     return labels
 
 

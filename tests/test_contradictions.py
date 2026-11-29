@@ -202,16 +202,33 @@ def test_mermaid_labels_reads_sequence_participants():
     assert _mermaid_labels(src) == ["Browser", "Admin"]
 
 
+def test_mermaid_labels_recovers_after_an_unclosed_shape():
+    src = "graph TD\n  a[oops --> b[Real Node]\n  c(also open --> d {{Router}}"
+    assert _mermaid_labels(src) == ["Real Node", "Router"]
+
+
 @pytest.mark.parametrize(
     "src",
     [
         "graph TD\n" + "A" * 50_000,
+        "graph TD\nA" + "\t" * 50_000,
+        "graph TD\n[" + ">" * 50_000,
+        "graph TD\na[" + "b> " * 20_000,
         "graph TD\nA[" + " " * 50_000,
         "graph TD\na[" + "<" * 50_000 + "]",
         "sequenceDiagram\nactor ! as " + " " * 50_000 + "x",
         "sequenceDiagram\nactor !" + " " * 50_000 + "x",
     ],
-    ids=["long-id", "open-shape-spaces", "many-lt", "participant-as-spaces", "participant-spaces"],
+    ids=[
+        "long-id",
+        "id-then-tabs",
+        "bracket-then-gt",
+        "unclosed-label-of-gt-shapes",
+        "open-shape-spaces",
+        "many-lt",
+        "participant-as-spaces",
+        "participant-spaces",
+    ],
 )
 def test_mermaid_labels_runs_in_linear_time_on_hostile_input(src):
     # CodeQL py/polynomial-redos: these inputs took seconds to minutes with the
