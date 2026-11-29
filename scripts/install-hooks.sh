@@ -1,54 +1,33 @@
 #!/usr/bin/env bash
-# Install Git hooks for automatic testing
+# Install the Git hooks (pre-commit: fast tests; pre-push: full tests + CodeQL).
 #
 # Usage:
-#   ./scripts/install-hooks.sh
+#   ./scripts/install-hooks.sh              # install
+#   ./scripts/install-hooks.sh --uninstall  # remove
+#
+# A wrapper around scripts/install_hooks.py, which does the work (and finds the
+# hooks dir correctly from a worktree).
 
 set -e
 
-REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo ".")
-HOOKS_DIR="$REPO_ROOT/.git/hooks"
-SCRIPT_DIR="$REPO_ROOT/scripts/git-hooks"
+REPO_ROOT=$(git rev-parse --show-toplevel)
 
-echo ""
-echo "Installing Git hooks..."
-echo ""
-
-# Check if we're in a git repository
-if [ ! -d "$REPO_ROOT/.git" ]; then
-    echo "❌ Not a git repository. Run this from inside the paranoid repo."
+if command -v python3 &> /dev/null && python3 -c "import sys; sys.exit(sys.version_info < (3, 12))" 2> /dev/null; then
+    PYTHON=python3
+elif command -v python &> /dev/null; then
+    PYTHON=python
+else
+    echo "❌ Python not found. Please install Python 3.12+"
     exit 1
 fi
 
-# Create hooks directory if it doesn't exist
-mkdir -p "$HOOKS_DIR"
+"$PYTHON" "$REPO_ROOT/scripts/install_hooks.py" "$@"
 
-# Install pre-commit hook
-if [ -f "$SCRIPT_DIR/pre-commit" ]; then
-    cp "$SCRIPT_DIR/pre-commit" "$HOOKS_DIR/pre-commit"
-    chmod +x "$HOOKS_DIR/pre-commit"
-    echo "✅ Installed pre-commit hook (runs fast tests before commit)"
-else
-    echo "⚠️  pre-commit hook not found at $SCRIPT_DIR/pre-commit"
-fi
-
-# Install pre-push hook
-if [ -f "$SCRIPT_DIR/pre-push" ]; then
-    cp "$SCRIPT_DIR/pre-push" "$HOOKS_DIR/pre-push"
-    chmod +x "$HOOKS_DIR/pre-push"
-    echo "✅ Installed pre-push hook (runs full tests before push)"
-else
-    echo "⚠️  pre-push hook not found at $SCRIPT_DIR/pre-push"
-fi
-
-echo ""
-echo "Git hooks installed successfully!"
 echo ""
 echo "Now when you:"
-echo "  • git commit  → Fast tests run automatically"
-echo "  • git push    → Full test suite runs automatically"
+echo "  • git commit  → fast tests run"
+echo "  • git push    → the full suite runs, then the CodeQL check (on a branch's first push;"
+echo "                  PARANOID_CODEQL_ON=always for every push)"
 echo ""
-echo "To bypass hooks (use sparingly):"
-echo "  • git commit --no-verify"
-echo "  • git push --no-verify"
-echo ""
+echo "To bypass (use sparingly): git commit --no-verify · git push --no-verify ·"
+echo "SKIP_CODEQL=1 git push (CodeQL only)"

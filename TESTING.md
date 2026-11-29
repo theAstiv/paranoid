@@ -81,6 +81,8 @@ Git hooks automatically run tests before commits and pushes.
 scripts\install-hooks.bat
 ```
 
+Both call `python scripts/install_hooks.py`, which you can also run directly (`--uninstall` removes the hooks).
+
 ### What Gets Installed
 
 1. **pre-commit hook**
@@ -91,9 +93,9 @@ scripts\install-hooks.bat
 
 2. **pre-push hook**
    - Runs before every `git push`
-   - Executes: `python scripts/run_tests.py`
-   - Full test suite (1-2 minutes)
-   - Bypass with: `git push --no-verify`
+   - Executes: `python scripts/run_tests.py`, then `python scripts/codeql_check.py --pre-push`
+   - Full test suite, then the local CodeQL check when the push publishes a new branch (or on every source-changing push with `PARANOID_CODEQL_ON=always`). The CodeQL step blocks only on alerts new over `origin/main`; see CONTRIBUTING.md "Local CodeQL check"
+   - Bypass with: `git push --no-verify` (everything) or `SKIP_CODEQL=1 git push` (CodeQL only)
 
 ### Hook Behavior
 

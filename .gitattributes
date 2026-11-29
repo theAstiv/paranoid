@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Git hooks run under bash, which rejects CRLF.
+scripts/git-hooks/* text eol=lf
+scripts/install-hooks.sh text eol=lf
+*.bat text eol=crlf

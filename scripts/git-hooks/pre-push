@@ -1,21 +1,30 @@
 #!/usr/bin/env bash
-# Pre-push hook: Run full test suite before pushing
+# Pre-push hook: run the full test suite, then the local CodeQL check.
 #
-# Install with: scripts/install-hooks.sh
-# Bypass with: git push --no-verify
+# Install with: python scripts/install_hooks.py   (or scripts/install-hooks.sh / .bat)
+# Bypass all:   git push --no-verify
+# Bypass CodeQL only: SKIP_CODEQL=1 git push
+# When CodeQL scans: PARANOID_CODEQL_ON=publish (default) only when a push
+#   creates a branch on the remote; =always on any push that changes source.
+#
+# scripts/codeql_check.py exits 0 (clean), 1 (new alerts: block) or 2 (tool
+# error: warn, let the push through).
 
 set -e
+
+# git gives one line per pushed ref on stdin. Read it before anything else can
+# consume it; the CodeQL step needs it to tell a publish from a follow-up push.
+PUSH_REFS=$(cat)
 
 echo ""
 echo "🚀 Running pre-push validation..."
 echo ""
 
-# Get the repo root
 REPO_ROOT=$(git rev-parse --show-toplevel)
 cd "$REPO_ROOT"
 
-# Determine Python command
-if command -v python3 &> /dev/null; then
+# python3 must really be 3.12+: on Windows it is often the Store stub.
+if command -v python3 &> /dev/null && python3 -c "import sys; sys.exit(sys.version_info < (3, 12))" 2> /dev/null; then
     PYTHON=python3
 elif command -v python &> /dev/null; then
     PYTHON=python
@@ -24,14 +33,39 @@ else
     exit 1
 fi
 
-# Check if dependencies are installed
+# 1. Tests
 if ! $PYTHON -c "import pytest, ruff" &> /dev/null; then
     echo "⚠️  Dev dependencies not installed. Installing..."
     $PYTHON -m pip install -e ".[dev]" --quiet
 fi
 
-# Run full test suite (no --fast flag)
 $PYTHON scripts/run_tests.py
+
+echo ""
+echo "✅ Tests passed."
+echo ""
+
+# 2. CodeQL: new alerts over origin/main
+if [ "${SKIP_CODEQL:-}" = "1" ]; then
+    echo "codeql: SKIP_CODEQL=1, skipping the CodeQL check" >&2
+elif [ ! -f scripts/codeql_check.py ]; then
+    echo "codeql: scripts/codeql_check.py not on this checkout; skipping" >&2
+else
+    status=0
+    printf '%s\n' "$PUSH_REFS" | $PYTHON scripts/codeql_check.py --pre-push || status=$?
+    case $status in
+        0) ;;
+        1)
+            echo "" >&2
+            echo "codeql: push blocked: the alerts above are new over origin/main." >&2
+            echo "codeql: fix them, or push anyway with SKIP_CODEQL=1 git push" >&2
+            exit 1
+            ;;
+        *)
+            echo "codeql: warning: the CodeQL check failed to run (exit $status); pushing anyway" >&2
+            ;;
+    esac
+fi
 
 echo ""
 echo "✅ Pre-push validation passed!"
