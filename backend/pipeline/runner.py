@@ -90,6 +90,13 @@ def _hash_value(value: Any) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def _route_dicts(code_context: CodeContext | None) -> list[dict[str, Any]]:
+    """The code context's HTTP routes as plain dicts, for an event's data."""
+    if code_context is None:
+        return []
+    return [route.model_dump(mode="json") for route in code_context.routes]
+
+
 def _stamp_iteration(threats: ThreatsList, iteration: int) -> None:
     """Record which iteration produced each threat, before it joins the cumulative list."""
     for threat in threats.threats:
@@ -1851,6 +1858,8 @@ class PipelineRunner:
                     "threats": cumulative_threats,
                     "gaps": gaps,
                     "code_summary": code_summary,
+                    # Saved beside the code summary for the context diagram (B2).
+                    "routes": _route_dicts(code_context) if code_summary is not None else None,
                     "dependency_context": dependency_context,
                     "usage": run_usage.model_dump(),
                 },

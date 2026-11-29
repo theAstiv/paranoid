@@ -51,6 +51,7 @@ from backend.deps.analyze import (
     dependency_context_from_scans,
     dependency_scan_rows,
 )
+from backend.export.context_diagram import stored_routes
 from backend.image import (
     MAX_DIAGRAMS,
     MAX_IMAGE_SIZE_BYTES,
@@ -987,6 +988,10 @@ async def _persist_pipeline_event(
         if cs is not None:
             try:
                 cs_dict = cs.model_dump(mode="json") if hasattr(cs, "model_dump") else cs
+                routes = event.data.get("routes")
+                if routes is not None and isinstance(cs_dict, dict):
+                    # The context diagram's entry points (B2); no column holds them.
+                    cs_dict = {**cs_dict, **stored_routes(routes)}
                 await crud.update_threat_model(model_id, code_summary=json.dumps(cs_dict))
             except Exception:
                 logger.warning(

@@ -125,6 +125,21 @@ List persisted architecture diagrams for a model, ordered by position. Image byt
 
 Get one diagram's full content, including image bytes for PNG/JPG diagrams.
 
+### `GET /api/models/{id}/context-diagram`
+
+The Mermaid `flowchart LR` generated from the model's current assets, flows and trust boundaries (the same generator the exports use), plus the saved edit if there is one. Viewer.
+
+```json
+{"source": "flowchart LR\n...", "route_count": 40, "routes_shown": 15,
+ "edited": {"id": "...", "name": "generated", "kind": "mermaid", "content": "...", "size_bytes": 812, "position": 1, "updated_at": "..."}}
+```
+
+`source` is `""` when the model has no context. When the last run had a code source, its HTTP routes (stored with the code summary) are drawn as a **Code entry points** subgraph: the first 15 in path/method order, then a "+N more routes" node. An **External callers** node reaches the subgraph across a dotted boundary link, and a "handled by" link joins it to the internal component that the context's boundaries (or flows) most often join to an external entity, when there is one. `edited` is `null` until a diagram is saved below.
+
+### `PUT /api/models/{id}/diagrams/generated`
+
+Save an edited context diagram. Body: `{"content": "<Mermaid source>"}`. It is stored as the model's input diagram named `generated` (kind `mermaid`), replacing an earlier save, and the next Re-extract (or a Re-run that uploads no diagrams) reads it like an uploaded diagram. It is checked like an uploaded `.mmd`: at most 100 KB, UTF-8, and a first line naming a Mermaid diagram type; and against the stored set's limits, 5 diagrams and 200 KB of Mermaid in total. A failed check is `422` and writes nothing. `409` while the model has a run or extraction in progress. A Re-run that uploads new diagrams replaces the whole set, this one included. Editor. Returns the stored row.
+
 ### `GET /api/models/{id}/versions`
 
 The model's saved versions, newest first, without their snapshots: `number`, `kind` (`run`, `extract` or `imported`), `run_id`, `threat_count`, `created_by`, `created_at`. Every completed run, completed extraction and CLI run saves one; models finished before versions existed got a `v1` of kind `imported` at upgrade. A failed run saves none. Only the newest `MODEL_VERSION_RETENTION` (default 20) are kept; numbers are never reused. Viewer.
@@ -199,7 +214,7 @@ Export a saved model.
 
 **Response:** File download with appropriate `Content-Type`.
 
-**Diagrams.** Markdown and PDF have a *Diagrams* section: each uploaded diagram (Mermaid as a fenced block in Markdown and as source text in the PDF; PNG/JPEG as an embedded image, a `data:` URI in Markdown), then a context diagram generated from the assets, flows and trust boundaries. In the generated diagram, a trust boundary is a dotted, amber link between its two ends, since a boundary here is a pair of components rather than a group of them. JSON carries `diagrams` (the stored rows, images as base64) and `context_diagram` (the generated Mermaid source, or `null` with no context).
+**Diagrams.** Markdown and PDF have a *Diagrams* section: each uploaded diagram (Mermaid as a fenced block in Markdown and as source text in the PDF; PNG/JPEG as an embedded image, a `data:` URI in Markdown), then a context diagram generated from the assets, flows and trust boundaries. In the generated diagram, a trust boundary is a dotted, amber link between its two ends, since a boundary here is a pair of components rather than a group of them. With stored code routes it also has the entry-point subgraph described under `GET /api/models/{id}/context-diagram`. When an edited context diagram has been saved, Markdown and PDF show it once, as *Context diagram (edited)*, in place of the generated one and not again among the uploaded diagrams. JSON carries `diagrams` (the stored rows as they are, images as base64, the edit included as the row named `generated`), `context_diagram` (the generated Mermaid source, or `null` with no context) and `context_diagram_edited` (the saved edit's source, or `null`).
 
 ---
 

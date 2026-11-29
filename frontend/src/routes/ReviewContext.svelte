@@ -8,9 +8,11 @@
     createTrustBoundary, updateTrustBoundary, deleteTrustBoundary,
     subscribeToExtract, followRun,
   } from '../lib/api.js'
-  import { notify } from '../lib/stores.js'
+  import { notify, currentProject, currentUser } from '../lib/stores.js'
+  import { canEditProject } from '../lib/utils.js'
   import { watchActiveRun } from '../lib/run_watch.js'
   import ActiveRunBanner from '../components/ActiveRunBanner.svelte'
+  import ContextDiagramTab from '../components/ContextDiagramTab.svelte'
 
   /** @type {{ id: string }} */
   export let params = {}
@@ -33,6 +35,31 @@
   // The server refuses context edits during any run, this page's own extraction too.
   $: locked = extracting || !!activeRun
   $: extractInFlight = extracting || activeRun?.kind === 'extract'
+  // Viewers get no diagram Edit/Save (the PUT needs editor).
+  $: canEditDiagram = canEditProject($currentProject, $currentUser, model?.project_id)
+
+  /** @type {'context' | 'diagram'} */
+  let tab = 'context'
+  // Bumped after every reload, so the Diagram tab draws the new context.
+  let contextVersion = 0
+  const TABS = [
+    { id: 'context', label: 'Context' },
+    { id: 'diagram', label: 'Diagram' },
+  ]
+  let tabRefs = []
+
+  function onTabKeydown(event, index) {
+    let next = null
+    if (event.key === 'ArrowRight') next = (index + 1) % TABS.length
+    else if (event.key === 'ArrowLeft') next = (index - 1 + TABS.length) % TABS.length
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = TABS.length - 1
+    if (next !== null) {
+      event.preventDefault()
+      tab = TABS[next].id
+      tabRefs[next]?.focus()
+    }
+  }
 
   onDestroy(() => {
     abortExtract?.()
@@ -64,6 +91,7 @@
       getModelTrustBoundaries(params.id),
     ])
     assets = a; flows = f; boundaries = b
+    contextVersion += 1
   }
 
   /** Follow a run started elsewhere instead of offering Re-extract; reload when it ends. */
@@ -259,6 +287,35 @@
     </div>
   {/if}
 
+  <div role="tablist" aria-label="Review Context views" class="flex items-center gap-1 border-b border-c-border">
+    {#each TABS as t, i (t.id)}
+      <button type="button" role="tab"
+        bind:this={tabRefs[i]}
+        id="context-tab-{t.id}"
+        aria-selected={tab === t.id}
+        aria-controls="context-panel-{t.id}"
+        tabindex={tab === t.id ? 0 : -1}
+        on:click={() => (tab = t.id)}
+        on:keydown={(e) => onTabKeydown(e, i)}
+        class="px-3 py-2 -mb-px text-sm border-b-2 transition-colors
+          {tab === t.id ? 'border-c-accent text-c-text' : 'border-transparent text-c-muted hover:text-c-text2'}">
+        {t.label}
+      </button>
+    {/each}
+  </div>
+
+  {#if tab === 'diagram'}
+  <div role="tabpanel" id="context-panel-diagram" aria-labelledby="context-tab-diagram">
+    <ContextDiagramTab
+      modelId={params.id}
+      canEdit={canEditDiagram}
+      {locked}
+      refreshKey={contextVersion}
+      onSaveError={(e) => { if (e.status === 409) watcher?.check() }}
+    />
+  </div>
+  {:else}
+  <div role="tabpanel" id="context-panel-context" aria-labelledby="context-tab-context" class="space-y-8">
   <!-- Assets -->
   <section class="space-y-3">
     <div class="flex items-center justify-between">
@@ -473,5 +530,7 @@
       </div>
     {/if}
   </section>
+  </div>
+  {/if}
 </div>
 {/if}

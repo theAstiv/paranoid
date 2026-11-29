@@ -40,6 +40,9 @@ def export_markdown(
     gap_summaries: list[str] | None = None,
     dependency_scans: list[dict[str, Any]] | None = None,
     diagrams: list[dict[str, Any]] | None = None,
+    code_routes: list[dict[str, Any]] | None = None,
+    route_count: int | None = None,
+    edited_context_diagram: str | None = None,
 ) -> str:
     """Export threats to Markdown format.
 
@@ -64,6 +67,12 @@ def export_markdown(
         diagrams: Optional list of model_diagrams rows (name, kind, content) —
                   the uploaded architecture diagrams. A context diagram is
                   generated from assets/flows/trust_boundaries either way.
+        code_routes: Optional HTTP routes from the code source (stored with the
+                     code summary); the context diagram shows them as entry points.
+        route_count: Total routes when code_routes is a truncated list.
+        edited_context_diagram: The user's saved edit of the context diagram.
+                  Shown instead of the generated one (once, not twice); the
+                  caller leaves it out of ``diagrams``.
 
     Returns:
         Markdown string ready to write to a .md file.
@@ -112,7 +121,11 @@ def export_markdown(
         lines.append("")
 
     # Diagrams: the uploaded ones, then one generated from the context (BB-69)
-    _append_diagram_section(lines, diagrams, context_to_mermaid(assets, flows, trust_boundaries))
+    edited = (edited_context_diagram or "").strip()
+    context_source = edited or context_to_mermaid(
+        assets, flows, trust_boundaries, routes=code_routes, route_count=route_count
+    )
+    _append_diagram_section(lines, diagrams, context_source, edited=bool(edited))
 
     # Assets
     if assets:
@@ -327,9 +340,12 @@ def export_markdown(
 
 
 def _append_diagram_section(
-    lines: list[str], diagrams: list[dict[str, Any]] | None, context_source: str
+    lines: list[str],
+    diagrams: list[dict[str, Any]] | None,
+    context_source: str,
+    edited: bool = False,
 ) -> None:
-    """Append the uploaded diagrams and the generated context diagram, if any."""
+    """Append the uploaded diagrams and the context diagram (generated or edited), if any."""
     if not diagrams and not context_source:
         return
     lines.append("## Diagrams")
@@ -361,16 +377,26 @@ def _append_diagram_section(
             lines.append("*(Unsupported diagram type.)*")
         lines.append("")
     if context_source:
-        lines.append("### Context diagram (generated)")
+        if edited:
+            lines.append("### Context diagram (edited)")
+            lines.append("")
+            lines.append(
+                "*Generated from the context, then edited in Review Context and saved as "
+                "an input diagram. It may differ from the tables below.*"
+            )
+        else:
+            lines.append("### Context diagram (generated)")
+            lines.append("")
+            lines.append(
+                "*Drawn from the assets, data flows and trust boundaries below. "
+                "Dotted links are trust boundaries.*"
+            )
         lines.append("")
-        lines.append(
-            "*Drawn from the assets, data flows and trust boundaries below. "
-            "Dotted links are trust boundaries.*"
-        )
-        lines.append("")
-        lines.append("```mermaid")
-        lines.append(context_source.rstrip())
-        lines.append("```")
+        source = context_source.strip()
+        fence = _fence_for(source)
+        lines.append(f"{fence}mermaid")
+        lines.append(source)
+        lines.append(fence)
         lines.append("")
     lines.append("---")
     lines.append("")

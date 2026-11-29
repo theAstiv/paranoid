@@ -525,6 +525,24 @@ export function getModelDiagram(modelId, diagramId) {
   return request('GET', `/models/${modelId}/diagrams/${diagramId}`)
 }
 
+/**
+ * The Mermaid diagram generated from the model's context, plus the saved edit if any.
+ * @param {string} modelId
+ * @returns {Promise<{ source: string, route_count: number, routes_shown: number,
+ *   edited: { id: string, content: string, updated_at: string } | null }>}
+ */
+export function getContextDiagram(modelId) {
+  return request('GET', `/models/${modelId}/context-diagram`)
+}
+
+/**
+ * Save an edited context diagram as the model's `generated` input diagram (D9).
+ * @param {string} modelId @param {string} content Mermaid source
+ */
+export function saveGeneratedDiagram(modelId, content) {
+  return request('PUT', `/models/${modelId}/diagrams/generated`, { content })
+}
+
 // ── Assets CRUD ───────────────────────────────────────────────────────────────
 
 /** @param {string} modelId @param {{ name: string, type?: string, description?: string }} body */
