@@ -6,6 +6,7 @@ from pathlib import Path
 import click
 
 from cli.async_runner import run_async
+from cli.commands.model_versions import diff_versions, list_versions
 from cli.errors import CLIError
 
 
@@ -53,6 +54,11 @@ def models() -> None:
         # Prune old or failed models in bulk
         paranoid models prune --older-than 30
         paranoid models prune --status failed --yes
+
+        \b
+        # List a model's saved versions and compare two of them
+        paranoid models versions a1b2c3d4
+        paranoid models diff a1b2c3d4 --from 1 --to 2
     """
     pass
 
@@ -791,3 +797,8 @@ async def _prune_models_async(
     if deleted < len(candidates):
         click.secho(f"  {len(candidates) - deleted} skipped: a run is in progress.", fg="yellow")
     click.echo()
+
+
+# Defined in their own module (this one is long already); registered on the group here.
+models.add_command(list_versions)
+models.add_command(diff_versions)

@@ -1,9 +1,10 @@
-"""Cross-model threat diff using embedding similarity.
+"""Threat diff using embedding similarity.
 
-Compares two completed threat models and classifies every threat as
-added / removed / changed / unchanged, enabling "re-run diffing" —
-the ability to see exactly what changed between two pipeline runs on
-the same or similar system description.
+Classifies every threat of two threat lists as added / removed / changed /
+unchanged (compare_threat_lists), enabling "re-run diffing" — the ability to
+see exactly what changed between two pipeline runs. The lists come from two
+models (compare_models) or two versions of one model (compare_snapshots,
+which adds the context diff from backend/db/context_diff.py).
 """
 
 import logging
@@ -13,7 +14,9 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from backend.db import crud
+from backend.db.context_diff import compare_context
 from backend.db.vectors import embed_text
+from backend.models.extended import ModelSnapshot
 
 
 logger = logging.getLogger(__name__)
@@ -42,11 +45,9 @@ class ThreatDiffEntry:
 
 
 @dataclass
-class ModelDiffResult:
-    """Full diff between two threat models."""
+class ThreatListDiff:
+    """Classified threats between two threat lists, with per-status counts."""
 
-    base_model_id: str
-    head_model_id: str
     base_count: int
     head_count: int
     added: int = 0
@@ -55,70 +56,68 @@ class ModelDiffResult:
     unchanged: int = 0
     threats: list[ThreatDiffEntry] = field(default_factory=list)
 
+    def summary(self) -> dict[str, int]:
+        return {
+            "base_count": self.base_count,
+            "head_count": self.head_count,
+            "added": self.added,
+            "removed": self.removed,
+            "changed": self.changed,
+            "unchanged": self.unchanged,
+        }
+
+    def entries(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "status": e.status,
+                "head": e.head,
+                "base": e.base,
+                "similarity": e.similarity,
+                "dread_delta": e.dread_delta,
+            }
+            for e in self.threats
+        ]
+
+
+@dataclass
+class ModelDiffResult(ThreatListDiff):
+    """Full diff between two threat models."""
+
+    base_model_id: str = ""
+    head_model_id: str = ""
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "base_model_id": self.base_model_id,
             "head_model_id": self.head_model_id,
-            "summary": {
-                "base_count": self.base_count,
-                "head_count": self.head_count,
-                "added": self.added,
-                "removed": self.removed,
-                "changed": self.changed,
-                "unchanged": self.unchanged,
-            },
-            "threats": [
-                {
-                    "status": e.status,
-                    "head": e.head,
-                    "base": e.base,
-                    "similarity": e.similarity,
-                    "dread_delta": e.dread_delta,
-                }
-                for e in self.threats
-            ],
+            "summary": self.summary(),
+            "threats": self.entries(),
         }
 
 
-async def compare_models(
-    base_model_id: str,
-    head_model_id: str,
+def compare_threat_lists(
+    base: list[dict[str, Any]],
+    head: list[dict[str, Any]],
     match_threshold: float = _DEFAULT_MATCH_THRESHOLD,
-) -> ModelDiffResult:
-    """Compare threats between two models.
+) -> ThreatListDiff:
+    """Classify every threat of two lists as added, removed, changed or unchanged.
 
-    For each threat in head, finds the best-matching threat in base using
-    cosine similarity on embeddings. Threats with similarity >= match_threshold
-    are paired; within a pair, "changed" is detected via DREAD delta or
-    significant description divergence.
-
-    Args:
-        base_model_id: The older / reference model.
-        head_model_id: The newer / re-run model.
-        match_threshold: Minimum cosine similarity to consider two threats
-            the same threat (default 0.75).
-
-    Returns:
-        ModelDiffResult with classified threat entries.
+    For each threat in head, finds the best-matching unmatched threat in base
+    by cosine similarity on embeddings (text similarity if embedding fails).
+    Threats with similarity >= match_threshold are paired; within a pair,
+    "changed" means a DREAD delta or significant description divergence.
+    Threats are row dicts as crud.list_threats returns them (or a version
+    snapshot holds them).
     """
-    base_threats = await crud.list_threats(base_model_id)
-    head_threats = await crud.list_threats(head_model_id)
-
-    result = ModelDiffResult(
-        base_model_id=base_model_id,
-        head_model_id=head_model_id,
-        base_count=len(base_threats),
-        head_count=len(head_threats),
-    )
-
-    if not base_threats and not head_threats:
+    result = ThreatListDiff(base_count=len(base), head_count=len(head))
+    if not base and not head:
         return result
 
     try:
-        entries = _diff_by_embeddings(base_threats, head_threats, match_threshold)
+        entries = _diff_by_embeddings(base, head, match_threshold)
     except (ValueError, RuntimeError) as exc:
         logger.warning(f"Embedding diff failed ({exc}), falling back to text diff")
-        entries = _diff_by_text(base_threats, head_threats, match_threshold)
+        entries = _diff_by_text(base, head, match_threshold)
 
     result.threats = entries
     for e in entries:
@@ -126,8 +125,46 @@ async def compare_models(
         result.removed += e.status == "removed"
         result.changed += e.status == "changed"
         result.unchanged += e.status == "unchanged"
-
     return result
+
+
+async def compare_models(
+    base_model_id: str,
+    head_model_id: str,
+    match_threshold: float = _DEFAULT_MATCH_THRESHOLD,
+) -> ModelDiffResult:
+    """Compare the current threats of two models (see compare_threat_lists).
+
+    Args:
+        base_model_id: The older / reference model.
+        head_model_id: The newer / re-run model.
+        match_threshold: Minimum cosine similarity to consider two threats
+            the same threat (default 0.75).
+    """
+    diff = compare_threat_lists(
+        await crud.list_threats(base_model_id),
+        await crud.list_threats(head_model_id),
+        match_threshold,
+    )
+    return ModelDiffResult(
+        **vars(diff),
+        base_model_id=base_model_id,
+        head_model_id=head_model_id,
+    )
+
+
+def compare_snapshots(
+    base: ModelSnapshot,
+    head: ModelSnapshot,
+    match_threshold: float = _DEFAULT_MATCH_THRESHOLD,
+) -> dict[str, Any]:
+    """Diff two versions of one model: threats plus context (assets, flows, boundaries)."""
+    threats = compare_threat_lists(base.threats, head.threats, match_threshold)
+    return {
+        "summary": threats.summary(),
+        "threats": threats.entries(),
+        "context": compare_context(base, head),
+    }
 
 
 def _threat_text(t: dict[str, Any]) -> str:

@@ -117,6 +117,12 @@ While a run row is `running`, the threat and context mutation routes refuse with
 
 **Code-source indexing** uses the same store (subject `code_source`, kind `index`; `backend/sources/manager.py`). The clone + index steps hand their events to the live run through a queue, `GET /sources/{id}/events?after=<seq>` follows the stored run (with a 30 s ping, since a long clone is silent), and a second re-index is refused by the claim. A swept index fails its source; at startup, sources left `queued`/`cloning`/`indexing` with no running row are failed too. Deleting a source deletes its runs (migration 0021). Cancel and the per-source lock stay in-process: cancelling kills the local git or context-link subprocess, at shutdown as on `DELETE /sources/{id}`.
 
+## Model versions
+
+The live tables (`threats`, `assets`, `flows`, `trust_boundaries`) are always the current version of a model, so comments, assignees, vectors and exports only ever see one. Each completed run also writes a `threat_model_versions` row (`backend/db/versions.py`) whose `snapshot` JSON freezes the threats with their status, the context, the gap and code summaries, usage, assumptions, the run's configuration and the input diagrams' hashes. It is written in the same `writer()` transaction as the run's threats, under a SAVEPOINT: threats that fail to commit leave no version, and a snapshot that fails leaves the threats. A completed extraction writes an `extract` version; the CLI writes `v1` of the model it saves; migration 0022 gave every finished model a `v1` of kind `imported`. The oldest versions beyond `MODEL_VERSION_RETENTION` are pruned on insert.
+
+Versions are read-only: they can be listed, read and diffed (`GET /models/{id}/versions`, `/versions/{n}`, `/diff?base_version=`; `paranoid models versions`, `models diff`). The threat diff (`backend/db/crud_diff.py`, `compare_threat_lists`) is the one the model-vs-model diff uses; the context diff (`backend/db/context_diff.py`) matches rows by their `generated_key` first, so a renamed asset shows as renamed.
+
 ## Database schema
 
 Key tables (all have `id TEXT PRIMARY KEY`, `created_at`, `updated_at`):
@@ -131,6 +137,7 @@ Key tables (all have `id TEXT PRIMARY KEY`, `created_at`, `updated_at`):
 | `pipeline_runs` | Audit log per step (model used, token usage, duration, hash) |
 | `model_diagrams` | 0–5 architecture diagrams per model (image or Mermaid source), ordered by `position` |
 | `dependency_scans` | One row per analyzed package: capability categories, evidence, drift/delta results |
+| `threat_model_versions` | One read-only JSON snapshot per completed run, extraction or CLI run (see Model versions) |
 | `users` | Account credentials, roles |
 | `projects` | Project metadata and per-project defaults |
 | `project_members` | User ↔ project role join table |

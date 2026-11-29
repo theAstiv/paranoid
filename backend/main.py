@@ -36,6 +36,7 @@ from backend.routes.projects import router as projects_router
 from backend.routes.scoring import router as scoring_router
 from backend.routes.sources import router as sources_router
 from backend.routes.threats import router as threats_router
+from backend.routes.versions import router as versions_router
 from backend.security.cors import parse_cors_origins
 from backend.security.csrf import CSRFMiddleware, parse_allowed_origins
 from backend.security.headers import SecurityHeadersMiddleware
@@ -368,6 +369,7 @@ app.include_router(auth_router, prefix="/api")
 app.include_router(analyze_router, prefix="/api")
 app.include_router(models_router, prefix="/api")
 app.include_router(diff_router, prefix="/api")
+app.include_router(versions_router, prefix="/api")
 app.include_router(threats_router, prefix="/api")
 app.include_router(export_router, prefix="/api")
 app.include_router(config_router, prefix="/api")
