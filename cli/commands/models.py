@@ -5,6 +5,7 @@ from pathlib import Path
 
 import click
 
+from backend.models.enums import ModelStatus, ThreatOrigin, ThreatStatus
 from cli.async_runner import run_async
 from cli.commands.model_versions import diff_versions, list_versions
 from cli.errors import CLIError
@@ -502,14 +503,14 @@ async def _export_model_async(
 @click.argument("model_id")
 @click.option(
     "--status",
-    type=click.Choice(["approved", "rejected", "pending", "mitigated"], case_sensitive=False),
+    type=click.Choice([s.value for s in ThreatStatus], case_sensitive=False),
     required=True,
     help="Target status to apply to matching threats",
 )
 @click.option(
     "--source",
     "source_filter",
-    type=click.Choice(["llm", "rule_engine"], case_sensitive=False),
+    type=click.Choice([o.value for o in ThreatOrigin], case_sensitive=False),
     default=None,
     help="Only update threats from this source (default: all sources)",
 )
@@ -705,9 +706,9 @@ async def _delete_model_async(model_id: str, yes: bool) -> None:
 )
 @click.option(
     "--status",
-    type=click.Choice(["pending", "completed", "failed"], case_sensitive=False),
+    type=click.Choice([s.value for s in ModelStatus], case_sensitive=False),
     default=None,
-    help="Delete only models with this status",
+    help="Delete only models with this status (a model with a run in progress is skipped)",
 )
 @click.option(
     "--yes",
@@ -754,7 +755,7 @@ async def _prune_models_async(
     status: str | None,
     yes: bool,
 ) -> None:
-    from backend.db import crud
+    from backend.db import crud, crud_live_runs
 
     candidates = await crud.find_threat_models_for_prune(
         older_than_days=older_than_days,
@@ -767,20 +768,35 @@ async def _prune_models_async(
         click.echo()
         return
 
+    # A run in progress (on the server, whose live_runs rows share this DB)
+    # keeps its model: the DELETE itself skips it, so say so up front. An
+    # 'in_progress' model with no running row is a crashed run's leftover.
+    running = {
+        m["id"]
+        for m in candidates
+        if await crud_live_runs.get_active_run("model", m["id"]) is not None
+    }
+
     click.echo()
-    click.secho(f"  {len(candidates)} model(s) will be deleted:", bold=True)
+    click.secho(f"  {len(candidates) - len(running)} model(s) will be deleted:", bold=True)
     click.echo()
     for m in candidates:
+        note = "  (run in progress, skipped)" if m["id"] in running else ""
         click.echo(
             f"    {m['id'][:8]}  {_format_date(m.get('created_at', ''))}  "
-            f"[{m.get('status', '?')}]  {m.get('title', 'untitled')}"
+            f"[{m.get('status', '?')}]  {m.get('title', 'untitled')}{note}"
         )
     click.echo()
+    if len(running) == len(candidates):
+        click.secho("  Every matching model has a run in progress; nothing to delete.", fg="yellow")
+        click.echo()
+        return
 
     if not yes:
         confirmed = click.confirm(
             click.style(
-                f"  Permanently delete {len(candidates)} model(s) and all their data?", fg="red"
+                f"  Permanently delete {len(candidates) - len(running)} model(s) and all their data?",
+                fg="red",
             ),
             default=False,
         )
@@ -790,7 +806,10 @@ async def _prune_models_async(
             click.echo()
             return
 
-    deleted = await crud.delete_threat_models_batch([m["id"] for m in candidates])
+    # Only what the preview listed; the DELETE still skips a run started since.
+    deleted = await crud.delete_threat_models_batch(
+        [m["id"] for m in candidates if m["id"] not in running]
+    )
 
     click.echo()
     click.secho(f"  ✓ Deleted {deleted} model(s).", fg="green")

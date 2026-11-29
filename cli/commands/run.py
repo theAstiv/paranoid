@@ -50,7 +50,7 @@ from backend.providers.usage import collect_usage, summarize_usage
 from backend.providers.usage import merge_extra_usage as _merge_extra_usage
 from backend.routes._helpers import FAST_MODEL_FIELDS, build_fast_provider, effort_kwargs
 from cli.async_runner import run_async
-from cli.context import DEFAULT_ANTHROPIC_MODEL, config_exists, default_model_for, load_config
+from cli.context import DEFAULT_ANTHROPIC_MODEL
 from cli.errors import CLIError, ConfigurationError, InputFileError, PipelineExecutionError
 from cli.input.diagram_loader import load_diagram_file
 from cli.input.file_loader import (
@@ -60,16 +60,14 @@ from cli.input.file_loader import (
 )
 from cli.output.console import ConsoleRenderer
 from cli.output.json_writer import JSONWriter
+from cli.settings_sources import merge_settings
 
 
 def _load_merged_settings(provider_override: str | None = None) -> Settings:
     """Load configuration with proper precedence, no environment mutation.
 
-    Precedence (highest to lowest):
-    1. Environment variables (os.environ)
-    2. .env file (read by pydantic-settings)
-    3. Config file (~/.paranoid/config.toml) — supplements missing values
-    4. Field defaults
+    Precedence (env > `.env` > config file > defaults) lives in
+    `cli.settings_sources.merge_settings`, shared with `paranoid config show`.
 
     provider_override (`--provider`) replaces the configured provider before
     the config file is read, so that provider's key is the one supplemented
@@ -81,26 +79,7 @@ def _load_merged_settings(provider_override: str | None = None) -> Settings:
     Raises:
         ConfigurationError: If no valid configuration found
     """
-    # First pass: load from env vars + .env file (no config file)
-    try:
-        base_settings = Settings()
-    except Exception:
-        base_settings = None
-
-    # Second pass: supplement gaps from config file
-    if config_exists() or provider_override:
-        config = load_config() if config_exists() else {}
-        supplement = _get_config_supplement(base_settings, config, provider_override)
-
-        if supplement:
-            try:
-                base_settings = Settings(**supplement)
-            except Exception:
-                raise ConfigurationError(
-                    "Invalid configuration\n\n"
-                    "Check your config file and .env for conflicting values.\n"
-                    "Run 'paranoid config init' to reconfigure."
-                )
+    base_settings, _ = merge_settings(provider_override)
 
     if base_settings is None:
         raise ConfigurationError(
@@ -134,73 +113,6 @@ def _load_merged_settings(provider_override: str | None = None) -> Settings:
         )
 
     return base_settings
-
-
-def _get_config_supplement(
-    base_settings: Settings | None,
-    config: dict,
-    provider_override: str | None = None,
-) -> dict:
-    """Extract config file values that should supplement (not override) base settings.
-
-    Only includes values for fields that are empty or at default in base_settings.
-    When base_settings is None (.env failed), includes all config file values.
-    A provider_override that differs from the configured provider does override:
-    the provider, and the model becomes that provider's (`default_model_for`;
-    "" for Bedrock without one, which the run then rejects unless --model is set).
-
-    Args:
-        base_settings: Settings from env vars + .env, or None if loading failed
-        config: Parsed config file dict
-        provider_override: --provider, if given
-
-    Returns:
-        Dict of field values to pass as Settings constructor kwargs
-    """
-    overrides = {}
-    defaults = Settings.model_fields
-
-    # General settings — only supplement if base didn't provide a non-default value
-    field_map = {
-        "default_provider": "default_provider",
-        "default_model": "default_model",
-        "default_iterations": "default_iterations",
-    }
-    for config_key, field_name in field_map.items():
-        if config_key not in config:
-            continue
-        if (
-            base_settings is None
-            or getattr(base_settings, field_name) == defaults[field_name].default
-        ):
-            overrides[field_name] = config[config_key]
-
-    configured = overrides.get("default_provider") or (
-        base_settings.default_provider if base_settings else "anthropic"
-    )
-    provider = provider_override or configured
-    if provider != configured:
-        # The configured model belongs to the configured provider.
-        overrides["default_provider"] = provider
-        overrides["default_model"] = default_model_for(provider, config) or ""
-
-    # Provider-specific API keys — only supplement if missing (empty string)
-    provider_config = config.get("providers", {}).get(provider, {})
-
-    if provider == "anthropic" and provider_config.get("api_key"):
-        if base_settings is None or not base_settings.anthropic_api_key:
-            overrides["anthropic_api_key"] = provider_config["api_key"]
-    elif provider == "openai" and provider_config.get("api_key"):
-        if base_settings is None or not base_settings.openai_api_key:
-            overrides["openai_api_key"] = provider_config["api_key"]
-    elif provider == "ollama" and provider_config.get("base_url"):
-        if (
-            base_settings is None
-            or base_settings.ollama_base_url == defaults["ollama_base_url"].default
-        ):
-            overrides["ollama_base_url"] = provider_config["base_url"]
-
-    return overrides
 
 
 async def _extract_code_context(
