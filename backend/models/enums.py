@@ -87,6 +87,20 @@ class ThreatStatus(str, Enum):
 CONFIRMED_THREAT_STATUSES = frozenset({ThreatStatus.APPROVED.value, ThreatStatus.MITIGATED.value})
 
 
+class ThreatOrigin(str, Enum):
+    """What produced a threat: the values `Threat.source` takes.
+
+    `Threat.source` stays a plain str (it is hidden from providers and set only
+    by trusted code); this lists the values that code sets, for filters such
+    as `paranoid models review --source`.
+    """
+
+    LLM = "llm"
+    RULE_ENGINE = "rule_engine"
+    DEPENDENCY = "dependency"
+    SEEDED = "seeded"
+
+
 class ModelStatus(str, Enum):
     """Status of threat modeling runs."""
 
