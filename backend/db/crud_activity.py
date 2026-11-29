@@ -99,6 +99,19 @@ _PROJECT_OF_ENTITY = """CASE :entity_type
     )
 END"""
 
+# The model a listed notification's entity belongs to (NULL once it's gone).
+_MODEL_OF_ENTITY = """CASE n.entity_type
+    WHEN 'model' THEN (SELECT id FROM threat_models WHERE id = n.entity_id)
+    WHEN 'threat' THEN (SELECT model_id FROM threats WHERE id = n.entity_id)
+    WHEN 'comment' THEN (SELECT threat_model_id FROM comments WHERE id = n.entity_id)
+END"""
+
+# What a comment notification's comment is attached to (threat/asset/flow, or
+# NULL for a model-level comment).
+_COMMENT_TARGET = """CASE n.entity_type
+    WHEN 'comment' THEN (SELECT entity_type FROM comments WHERE id = n.entity_id)
+END"""
+
 
 async def create_notification(
     user_id: str,
@@ -183,15 +196,25 @@ async def get_notification(notification_id: str) -> dict[str, Any] | None:
 async def list_notifications(
     user_id: str, limit: int = 50, unread_only: bool = False, project_id: str | None = None
 ) -> list[dict[str, Any]]:
-    """project_id: a project-scoped token sees only that project's notifications (KL-4)."""
-    query = "SELECT * FROM notifications WHERE user_id = ?"
+    """project_id: a project-scoped token sees only that project's notifications (KL-4).
+
+    Each row also carries ``model_id`` (the model its entity belongs to, or None
+    once the entity is gone) and, for a comment, ``comment_entity_type``, so a
+    click can open the right page (BB-65). Resolved at read time: an entity a
+    re-run deleted resolves to None rather than to a dead link.
+    """
+    query = (
+        f"SELECT n.*, {_MODEL_OF_ENTITY} AS model_id,"
+        f" {_COMMENT_TARGET} AS comment_entity_type"
+        " FROM notifications n WHERE n.user_id = ?"
+    )
     params: list[Any] = [user_id]
     if project_id is not None:
-        query += " AND project_id = ?"
+        query += " AND n.project_id = ?"
         params.append(project_id)
     if unread_only:
-        query += " AND is_read = 0"
-    query += " ORDER BY created_at DESC LIMIT ?"
+        query += " AND n.is_read = 0"
+    query += " ORDER BY n.created_at DESC LIMIT ?"
     params.append(limit)
     async with db.reader() as conn:
         async with conn.execute(query, params) as cur:

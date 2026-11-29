@@ -265,3 +265,50 @@ async def test_bulk_approve_already_approved_no_duplicate_embed(client, model_wi
 
     assert resp.status_code == 200
     assert mock_upsert.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_bulk_mitigate_keeps_approved_vectors(client, model_with_threats):
+    """Approved -> mitigated keeps the threat in the RAG corpus (BB-130)."""
+    _, threat_ids = model_with_threats
+    await crud.bulk_update_threat_status(threat_ids, "approved")
+
+    with (
+        patch("backend.routes.threats.vectors.upsert_threat_vector", new=AsyncMock()) as upsert,
+        patch("backend.routes.threats.vectors.delete_threat_vector", new=AsyncMock()) as delete,
+    ):
+        resp = await client.post(
+            "/api/threats/bulk-status",
+            json={"threat_ids": threat_ids, "status": "mitigated"},
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["updated"] == 3
+    assert delete.await_count == 0
+    assert upsert.await_count == 0
+    for tid in threat_ids:
+        assert (await crud.get_threat(tid))["status"] == "mitigated"
+
+
+@pytest.mark.parametrize(
+    ("count", "title"), [(1, "1 threat bulk-approved"), (3, "3 threats bulk-approved")]
+)
+@pytest.mark.asyncio
+async def test_bulk_notification_title_is_pluralized(client, model_with_threats, count, title):
+    """BB-65: one threat is "1 threat", not "1 threats"."""
+    model_id, threat_ids = model_with_threats
+    with (
+        patch(
+            "backend.routes.threats.model_assignee_ids",
+            new=AsyncMock(return_value={"assignee-1"}),
+        ),
+        patch("backend.routes.threats.crud_activity.safe_notify_users", new=AsyncMock()) as notify,
+    ):
+        resp = await client.post(
+            "/api/threats/bulk-status",
+            json={"threat_ids": threat_ids[:count], "status": "approved"},
+        )
+
+    assert resp.status_code == 200
+    assert notify.await_args.kwargs["title"] == title
+    assert notify.await_args.kwargs["entity_id"] == model_id

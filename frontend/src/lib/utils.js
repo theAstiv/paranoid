@@ -191,6 +191,17 @@ export function shortId(id) {
 }
 
 /**
+ * A count with its noun in the right number: "1 threat", "3 threats" (BB-65).
+ * @param {number} count
+ * @param {string} singular
+ * @param {string} [pluralForm] for nouns that don't just take an "s"
+ * @returns {string}
+ */
+export function plural(count, singular, pluralForm = `${singular}s`) {
+  return `${count} ${count === 1 ? singular : pluralForm}`
+}
+
+/**
  * Formats an ISO timestamp as a relative label ("2h ago", "just now", etc.)
  * @param {string} iso
  * @returns {string}
