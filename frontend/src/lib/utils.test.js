@@ -4,8 +4,21 @@ import {
   dependencyCategorySet, dependencyFlags, dependencyDisplayName,
   cvssColor, cvssHex, cvssChip, cvssLabel, cvssScoreLabel,
   CVSS_METRICS, parseCvssVector, cvssVectorFromMetrics, normalizeCvssMetrics,
-  canEditProject,
+  canEditProject, plural,
 } from './utils.js'
+
+describe('plural (BB-65)', () => {
+  it.each([
+    [0, 'threat', undefined, '0 threats'],
+    [1, 'threat', undefined, '1 threat'],
+    [2, 'threat', undefined, '2 threats'],
+    [1, 'Threat', undefined, '1 Threat'],
+    [3, 'policy', 'policies', '3 policies'],
+    [1, 'policy', 'policies', '1 policy'],
+  ])('plural(%s, %s, %s) is "%s"', (count, singular, pluralForm, expected) => {
+    expect(plural(count, singular, pluralForm)).toBe(expected)
+  })
+})
 
 describe('canEditProject', () => {
   const project = role => ({ id: 'p1', member_role: role })

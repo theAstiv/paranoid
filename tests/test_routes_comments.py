@@ -630,3 +630,103 @@ async def test_reply_model_level_to_model_level_succeeds(client):
             json={"body": "Reply", "parent_id": "comment-uuid-1"},
         )
     assert res.status_code == 201
+
+
+# ---------------------------------------------------------------------------
+# Reply notifications (BB-65)
+# ---------------------------------------------------------------------------
+
+_REPLY_BY_ADMIN = {**_COMMENT_BY_ADMIN, "id": "reply-uuid-1", "parent_id": "comment-uuid-2"}
+
+
+async def _post_reply(client, parent: dict, assignees: list[dict]) -> list:
+    """Post a reply to ``parent``; return the safe_notify_users calls as
+    (user_ids, notification_type, title) tuples."""
+    with (
+        patch(
+            "backend.routes.comments.crud_comments.get_comment", new=AsyncMock(return_value=parent)
+        ),
+        patch(
+            "backend.routes.comments.crud_comments.create_comment",
+            new=AsyncMock(return_value=_REPLY_BY_ADMIN),
+        ),
+        patch(
+            "backend.routes.comments.crud_comments.list_assignees",
+            new=AsyncMock(return_value=assignees),
+        ),
+        patch("backend.routes.comments.crud_activity.safe_notify_users", new=AsyncMock()) as notify,
+    ):
+        res = await client.post(
+            "/api/models/model-uuid-1/comments",
+            json={"body": "Agreed", "parent_id": parent["id"]},
+        )
+    assert res.status_code == 201
+    return [
+        (set(c.args[0]), c.kwargs["notification_type"], c.kwargs["title"])
+        for c in notify.await_args_list
+    ]
+
+
+def _recipients(calls: list, notification_type: str) -> set:
+    return set().union(*(ids for ids, kind, _ in calls if kind == notification_type))
+
+
+@pytest.mark.asyncio
+async def test_reply_notifies_the_parent_comments_author(client):
+    calls = await _post_reply(client, _COMMENT_BY_OTHER, assignees=[])
+    assert _recipients(calls, "comment_reply") == {"other-user-uuid"}
+    reply_titles = [title for _, kind, title in calls if kind == "comment_reply"]
+    assert reply_titles == ["Administrator replied to your comment"]
+
+
+@pytest.mark.asyncio
+async def test_reply_to_your_own_comment_notifies_nobody_about_a_reply(client):
+    calls = await _post_reply(client, _COMMENT_BY_ADMIN, assignees=[])
+    assert _recipients(calls, "comment_reply") == set()
+
+
+@pytest.mark.asyncio
+async def test_parent_author_who_is_also_assigned_gets_one_notification(client):
+    other_assignee = {**_ASSIGNEE, "id": "assignee-uuid-2", "user_id": "bob-uuid"}
+    calls = await _post_reply(client, _COMMENT_BY_OTHER, assignees=[_ASSIGNEE, other_assignee])
+    assert _recipients(calls, "comment_reply") == {"other-user-uuid"}
+    assert _recipients(calls, "comment_added") == {"bob-uuid"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("author_role", "expected"), [(None, set()), ("viewer", {"other-user-uuid"})]
+)
+async def test_reply_with_auth_enabled_notifies_the_author_only_while_a_member(
+    client, author_role, expected
+):
+    from backend.auth.dependencies import get_current_user as _gcu
+
+    admin = {
+        "id": _ANON_ADMIN_ID,
+        "username": "admin",
+        "is_admin": True,
+        "is_active": True,
+        "display_name": "Administrator",
+    }
+
+    async def _admin_user():
+        return admin
+
+    app.dependency_overrides[_gcu] = _admin_user
+    try:
+        with (
+            patch("backend.config.settings.paranoid_require_auth", True),
+            patch(
+                "backend.routes.comments.crud_projects.resolve_project_id_from_model",
+                new=AsyncMock(return_value="proj-1"),
+            ),
+            patch(
+                "backend.routes.comments.crud_projects.get_user_role_in_project",
+                new=AsyncMock(return_value=author_role),
+            ),
+        ):
+            calls = await _post_reply(client, _COMMENT_BY_OTHER, assignees=[])
+    finally:
+        app.dependency_overrides.pop(_gcu, None)
+    assert _recipients(calls, "comment_reply") == expected

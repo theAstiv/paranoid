@@ -3,10 +3,9 @@
 <script>
   import { untrack } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
-  import { link } from 'svelte-spa-router'
   import { getModel, getModelThreats, updateThreat, bulkUpdateThreatStatus, getCommentCounts, followRun } from '../lib/api.js'
   import { threats, currentModel, currentProject, currentUser, notify } from '../lib/stores.js'
-  import { canEditProject, dreadBand } from '../lib/utils.js'
+  import { canEditProject, dreadBand, plural } from '../lib/utils.js'
   import { watchActiveRun } from '../lib/run_watch.js'
   import ThreatCard from '../components/ThreatCard.svelte'
   import ExportMenu from '../components/ExportMenu.svelte'
@@ -33,7 +32,8 @@
   let bulkBusy = $state(false)
   let commentCounts = $state({})
 
-  const STATUS_FILTERS = ['all', 'pending', 'approved', 'rejected']
+  // Every ThreatStatus has a tab, so the four counts add up to "all" (BB-130).
+  const STATUS_FILTERS = ['all', 'pending', 'approved', 'rejected', 'mitigated']
 
   const STRIDE_CATEGORIES = [
     'Spoofing', 'Tampering', 'Repudiation',
@@ -314,25 +314,19 @@
     ...($threats.some(t => t.source === 'dependency') ? [['dependency', 'Dependency']] : []),
   ])
 
-  async function handleApprove(threat) {
-    threats.update(ts => ts.map(t => t.id === threat.id ? { ...t, status: 'approved' } : t))
+  async function setThreatStatus(threat, status, verb) {
+    threats.update(ts => ts.map(t => t.id === threat.id ? { ...t, status } : t))
     try {
-      await updateThreat(threat.id, { status: 'approved' })
+      await updateThreat(threat.id, { status })
     } catch (err) {
       threats.update(ts => ts.map(t => t.id === threat.id ? { ...t, status: threat.status } : t))
-      onMutationError(err, 'Failed to approve')
+      onMutationError(err, `Failed to ${verb}`)
     }
   }
 
-  async function handleReject(threat) {
-    threats.update(ts => ts.map(t => t.id === threat.id ? { ...t, status: 'rejected' } : t))
-    try {
-      await updateThreat(threat.id, { status: 'rejected' })
-    } catch (err) {
-      threats.update(ts => ts.map(t => t.id === threat.id ? { ...t, status: threat.status } : t))
-      onMutationError(err, 'Failed to reject')
-    }
-  }
+  const handleApprove = threat => setThreatStatus(threat, 'approved', 'approve')
+  const handleReject = threat => setThreatStatus(threat, 'rejected', 'reject')
+  const handleMitigate = threat => setThreatStatus(threat, 'mitigated', 'mark mitigated')
 
   function handleToggleSelect(threat) {
     if (selectedIds.has(threat.id)) {
@@ -359,7 +353,7 @@
     threats.update(ts => ts.map(t => idSet.has(t.id) ? { ...t, status } : t))
     try {
       const result = await bulkUpdateThreatStatus(ids, status)
-      notify('success', `${result.updated} threats ${status}`)
+      notify('success', `${plural(result.updated, 'threat')} ${status}`)
       selectedIds.clear()
     } catch (err) {
       threats.update(ts => ts.map(t => {
@@ -380,14 +374,14 @@
     const ids = threatList.map(t => t.id)
     if (ids.length === 0) return
     // A reject is the one people regret: confirm it with the count.
-    if (status === 'rejected' && !confirm(`Reject ${ids.length} threat${ids.length !== 1 ? 's' : ''}?`)) return
+    if (status === 'rejected' && !confirm(`Reject ${plural(ids.length, 'threat')}?`)) return
     bulkBusy = true
     const idSet = new Set(ids)
     const originals = threatList.map(t => ({ id: t.id, status: t.status }))
     threats.update(ts => ts.map(t => idSet.has(t.id) ? { ...t, status } : t))
     try {
       const result = await bulkUpdateThreatStatus(ids, status)
-      notify('success', `${label}: ${result.updated} threats`)
+      notify('success', `${label}: ${plural(result.updated, 'threat')}`)
     } catch (err) {
       threats.update(ts => ts.map(t => {
         const orig = originals.find(o => o.id === t.id)
@@ -419,7 +413,9 @@
     </div>
     <div class="flex items-center gap-2">
       <ExportMenu modelId={params.id} />
-      <a href="/models/{params.id}" use:link class="text-sm text-c-muted hover:text-c-text2">← Results</a>
+      <!-- A plain hash href: use:link only rewrites the href it saw at mount, so
+           after a hash-only model change the link lost its # (BB-139). -->
+      <a href="#/models/{params.id}" class="text-sm text-c-muted hover:text-c-text2">← Results</a>
     </div>
   </div>
 
@@ -600,7 +596,7 @@
           Select all ({filtered.length})
         </label>
       {/if}
-      <span class="ml-auto text-xs text-c-faint font-mono">{filtered.length} threat{filtered.length !== 1 ? 's' : ''}</span>
+      <span class="ml-auto text-xs text-c-faint font-mono">{plural(filtered.length, 'threat')}</span>
     </div>
     <div class="space-y-4">
       {#each filtered as threat (threat.id)}
@@ -616,6 +612,7 @@
           {scoringMethod}
           onapprove={handleApprove}
           onreject={handleReject}
+          onmitigate={handleMitigate}
           ontoggleSelect={handleToggleSelect}
           ondreadUpdated={updated => threats.update(ts => ts.map(t => t.id === updated.id ? { ...t, ...updated } : t))}
           oncvssUpdated={updated => threats.update(ts => ts.map(t => t.id === updated.id ? { ...t, ...updated } : t))}

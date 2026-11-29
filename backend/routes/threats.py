@@ -26,6 +26,7 @@ from backend.routes._helpers import (
     effort_kwargs,
     get_api_key,
     model_assignee_ids,
+    plural,
 )
 from backend.scoring.cvss31 import score_and_severity
 from backend.security.rate_limit import enrichment_rate_limit
@@ -34,6 +35,10 @@ from backend.security.rate_limit import enrichment_rate_limit
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/threats", tags=["threats"])
+
+# A mitigated threat is still a real one: it stays in the RAG corpus, so
+# marking an approved threat mitigated (BB-130) doesn't drop its embedding.
+_CONFIRMED_STATUSES = frozenset({"approved", "mitigated"})
 
 
 def _default_runner(model_id: str) -> PipelineRunner:
@@ -137,11 +142,11 @@ async def update_threat(
     updated = await crud.get_threat(threat_id)
 
     if body.status is not None:
-        was_approved = threat.get("status") == "approved"
-        is_approved = body.status.value == "approved"
-        if is_approved:
+        was_confirmed = threat.get("status") in _CONFIRMED_STATUSES
+        is_confirmed = body.status.value in _CONFIRMED_STATUSES
+        if is_confirmed:
             await _embed_approved_threat(updated)
-        elif was_approved:
+        elif was_confirmed:
             await _remove_threat_vector(threat_id)
 
         if body.status.value != threat.get("status"):
@@ -193,13 +198,13 @@ async def bulk_status(
 
     new_status = body.status.value
     for prior in threats:
-        was_approved = prior.get("status") == "approved"
-        is_approved = new_status == "approved"
-        if is_approved and not was_approved:
+        was_confirmed = prior.get("status") in _CONFIRMED_STATUSES
+        is_confirmed = new_status in _CONFIRMED_STATUSES
+        if is_confirmed and not was_confirmed:
             # Use already-fetched data — _embed_approved_threat only needs
             # id, model_id, name, description (status doesn't matter for embedding)
             await _embed_approved_threat(prior)
-        elif was_approved and not is_approved:
+        elif was_confirmed and not is_confirmed:
             await _remove_threat_vector(prior["id"])
 
     await crud_activity.safe_log_activity(
@@ -215,7 +220,7 @@ async def bulk_status(
         await crud_activity.safe_notify_users(
             assignee_ids,
             notification_type="threat_status_changed",
-            title=f"{updated} threats bulk-{new_status}",
+            title=f"{plural(updated, 'threat')} bulk-{new_status}",
             entity_type="model",
             entity_id=model_id,
         )

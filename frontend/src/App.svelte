@@ -27,7 +27,7 @@
   } from './lib/stores.js'
   import { getConfig, fetchMe, logout, listProjects, createProject, listNotifications, markAllNotificationsRead, markNotificationRead } from './lib/api.js'
   import { canEditProject, initials, relativeTime } from './lib/utils.js'
-  import { isKnownRoute, pageTitle, screenLabel as screenLabelFor } from './lib/navigation.js'
+  import { isKnownRoute, notificationPath, pageTitle, screenLabel as screenLabelFor } from './lib/navigation.js'
 
   const routes = {
     '/': Home,
@@ -109,7 +109,14 @@
     } catch { /* ignore */ }
   }
 
+  // Opens what the notification is about (BB-65); marking it read never
+  // holds the navigation up.
   async function handleNotificationClick(n) {
+    const path = notificationPath(n)
+    if (path) {
+      menuOpen.set(null)
+      push(path)
+    }
     if (n.is_read) return
     try {
       await markNotificationRead(n.id)

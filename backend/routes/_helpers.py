@@ -210,3 +210,12 @@ async def model_assignee_ids(model_id: str, exclude: str | None = None) -> set[s
         logger.warning(f"Failed to list assignees for model {model_id}: {exc}")
         return set()
     return {a["user_id"] for a in assignees if a["user_id"] != exclude}
+
+
+def plural(count: int, singular: str, plural_form: str | None = None) -> str:
+    """A count with its noun in the right number: "1 threat", "3 threats" (BB-65).
+
+    Mirrors ``plural()`` in frontend/src/lib/utils.js.
+    """
+    word = singular if count == 1 else (plural_form or f"{singular}s")
+    return f"{count} {word}"

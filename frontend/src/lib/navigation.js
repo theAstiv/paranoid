@@ -52,6 +52,21 @@ export function isKnownRoute(location, paths) {
 }
 
 /**
+ * Where clicking a notification goes (BB-65), or null to stay put. The server
+ * resolves `model_id` from the entity when it lists notifications; it is null
+ * once the entity is gone (a re-run replaces threats) and for project
+ * notifications, which have no page of their own.
+ * @param {{ entity_type?: string|null, model_id?: string|null, comment_entity_type?: string|null }} n
+ * @returns {string | null}
+ */
+export function notificationPath(n) {
+  if (!n?.model_id) return null
+  const onThreat = n.entity_type === 'threat'
+    || (n.entity_type === 'comment' && n.comment_entity_type === 'threat')
+  return onThreat ? `/models/${n.model_id}/review` : `/models/${n.model_id}`
+}
+
+/**
  * The browser tab title for a location (BB-109), e.g. "Review · Paranoid".
  * `knownRoute` is false for a location no route matches (the 404 page).
  * @param {string} location
