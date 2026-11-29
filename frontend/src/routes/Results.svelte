@@ -823,7 +823,7 @@
                   on:click={() => selectDiagram(d.id)}
                   on:keydown={(e) => onTabKeydown(e, i)}
                   class="font-mono text-[11px] px-2.5 py-1 rounded-chip border transition-colors
-                    {d.id === (selectedDiagram?.id ?? null) ? 'chip-accent' : 'chip-gray'}">
+                    {d.id === (selectedDiagram?.id ?? null) ? 'chip-accent underline decoration-2 underline-offset-4' : 'chip-gray'}">
                   {d.name}
                 </button>
               {/each}

@@ -3,6 +3,7 @@
   import { push, link, querystring } from 'svelte-spa-router'
   import Wizard from '../components/Wizard.svelte'
   import PreFlightPanel from '../components/PreFlightPanel.svelte'
+  import CheckMark from '../components/CheckMark.svelte'
   import { createModel, subscribeToRun, listCodeSources, analyzeBundle } from '../lib/api.js'
   import { getModel } from '../lib/api.js'
   import { checkMermaidSource } from '../lib/mermaid_check.js'
@@ -853,11 +854,13 @@
         <div class="pt-2 border-t border-c-border space-y-2">
           <p class="text-sm font-medium text-c-text2">Severity scoring</p>
           <p class="text-xs text-c-muted">DREAD stays the default. CVSS v3.1 adds an industry-standard score exports (SARIF/GitHub code scanning) can consume directly — the LLM only proposes the 8 base metrics; the score is always computed server-side.</p>
-          <div class="flex gap-2">
+          <div class="flex gap-2" role="group" aria-label="Severity scoring">
             {#each [['dread', 'DREAD only'], ['cvss', 'CVSS only'], ['both', 'Both']] as [val, label]}
               <button type="button" on:click={() => scoringMethod = val}
-                class="px-3 py-1.5 text-xs font-mono rounded-chip border transition-colors
+                aria-pressed={scoringMethod === val}
+                class="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-mono rounded-chip border transition-colors
                   {scoringMethod === val ? 'chip-accent' : 'chip-gray'}">
+                {#if scoringMethod === val}<CheckMark />{/if}
                 {label}
               </button>
             {/each}

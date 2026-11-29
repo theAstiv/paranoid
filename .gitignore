@@ -190,6 +190,8 @@ data/
 node_modules/
 frontend/dist/
 frontend/.vite/
+frontend/test-results/
+frontend/playwright-report/
 .context-link.db
 *.db
 *.db-shm

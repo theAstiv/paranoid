@@ -85,6 +85,7 @@
           <div
             role="button"
             tabindex="0"
+            aria-expanded={expandedModel === m.id}
             on:click={() => toggleModel(m.id)}
             on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') toggleModel(m.id) }}
             class="w-full flex items-center justify-between px-5 py-4 text-left hover:bg-c-well/60 transition-colors cursor-pointer">

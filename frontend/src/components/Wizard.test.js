@@ -21,6 +21,13 @@ describe('Wizard', () => {
     expect(screen.getByText('4')).toBeInTheDocument()
   })
 
+  it('marks only the current step with aria-current="step"', () => {
+    const { container } = render(Wizard, { props: { steps, currentStep: 2 } })
+    const current = container.querySelectorAll('[aria-current="step"]')
+    expect(current).toHaveLength(1)
+    expect(current[0].textContent).toContain('Description')
+  })
+
   it('shows Next button on non-last step', () => {
     render(Wizard, { props: { steps, currentStep: 0 } })
     expect(screen.getByText('Next')).toBeInTheDocument()

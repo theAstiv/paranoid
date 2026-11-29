@@ -298,6 +298,26 @@ describe('Results — diagram tabs', () => {
     })
   })
 
+  // BB-106: the selected tab is underlined, not just tinted.
+  it('underlines only the selected diagram tab', async () => {
+    listModelDiagrams.mockResolvedValue([
+      { id: 'd1', name: 'flow', kind: 'mermaid', content: 'graph TD; A-->B', media_type: null },
+      { id: 'd2', name: 'other', kind: 'mermaid', content: 'graph TD; C-->D', media_type: null },
+    ])
+    render(Results, { props: { params: { id: 'm1' } } })
+    await waitFor(() => expect(screen.getByRole('tablist', { name: 'Diagrams' })).toBeInTheDocument())
+    const flow = screen.getByRole('tab', { name: 'flow' })
+    const other = screen.getByRole('tab', { name: 'other' })
+    expect(flow).toHaveAttribute('aria-selected', 'true')
+    expect(flow.classList).toContain('underline')
+    expect(other.classList).not.toContain('underline')
+
+    await fireEvent.click(other)
+    await waitFor(() => expect(other).toHaveAttribute('aria-selected', 'true'))
+    expect(other.classList).toContain('underline')
+    expect(flow.classList).not.toContain('underline')
+  })
+
   it('shows a retry state and does not keep retrying when the fetch fails', async () => {
     listModelDiagrams.mockResolvedValue([
       { id: 'd1', name: 'flow', kind: 'mermaid', content: 'graph TD; A-->B', media_type: null },

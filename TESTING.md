@@ -267,6 +267,42 @@ Four new test modules cover the Docker UX and code-source features:
 - A real context-link binary
 - Currently skipped in `--fast` mode
 
+### Visual baseline (Playwright, local only)
+
+Screenshots of six pages (Home, the New Model wizard, Results, Review, Review Context, Settings)
+compared against committed baselines in `frontend/visual/__screenshots__/`. It is the gate for
+UI-wide changes such as the Tailwind 4 upgrade (plan D11) and palette edits.
+
+```bash
+cd frontend
+npx playwright install --only-shell chromium   # once per machine
+npm run test:visual                            # builds, serves on :5180, compares
+npm run test:visual:update                     # rewrite baselines after an intended change
+```
+
+- **No backend.** `vite preview` serves a fresh build, and every `/api` and `/health` call is
+  answered from `frontend/visual/fixtures.js` (shapes captured from a real rule-engine-only run,
+  then given fixed ids and timestamps). A call missing from the fixtures fails the test and names
+  the call, rather than screenshotting an error state. This is more deterministic than a seeded
+  database: no embedding model, no rule-engine run, no server-generated ids or times.
+- **Determinism:** fixed 1440×900 viewport at scale 1, UTC, `en-US`, `prefers-reduced-motion`, the
+  page clock frozen at 2026-11-29T12:00Z, all CSS animations, transitions and the caret switched
+  off, fonts awaited (`document.fonts.ready`; IBM Plex is bundled by `@fontsource`), and anything
+  that looks like a date or a relative time masked.
+- **Tolerance:** a per-pixel `threshold` of 0.05 and **zero** differing pixels. Playwright's default
+  (0.2) let the whole BB-103 palette change through; 0.05 fails all six pages on it, and exact
+  matching (0) flaked on anti-aliased edges of the wizard's scrolling step rail.
+- **Windows only.** The baselines are `*-win32.png`; Chromium renders text differently on
+  Linux and macOS, so the suite isn't in CI. On another OS, `npm run test:visual:update` writes
+  that platform's baselines beside them (don't commit them unless CI gains a matching job).
+- **Adding a page or an endpoint:** run once against a live backend to see what the page calls:
+  `VISUAL_PROXY=http://127.0.0.1:8130 VISUAL_MODEL_ID=<a real model id> npx playwright test`
+  logs each request as `[visual] GET /api/...` and answers it from that backend. Add the routes to
+  `fixtures.js`, then update the baselines in normal mode. Never commit baselines taken in proxy
+  mode.
+- **Updating:** review the diff images Playwright writes to `frontend/test-results/` first; only
+  update when every change is intended, and commit the new PNGs with the change that caused them.
+
 ## 🛠️ Development Workflow
 
 ### 1. Local Development

@@ -26,8 +26,11 @@ export default {
           text2:          '#C6D0DE',
           text3:          '#B8C2D0',
           muted:          '#7A8699',
-          faint:          '#5B6779',
-          faint2:         '#46505F',
+          // faint is text (WCAG 1.4.3, >= 4.5:1) and faint2 is icons/dots
+          // (1.4.11, >= 3:1) on every surface above; lib/contrast.test.js
+          // checks both. Was #5B6779 / #46505F (3.13:1 / 2.20:1 on panel).
+          faint:          '#738196',
+          faint2:         '#586578',
           accent:         '#2BD4C0',
           'accent-deep':  '#1B9C8E',
           blue:           '#4D9CFF',
