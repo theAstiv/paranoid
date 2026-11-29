@@ -107,7 +107,7 @@ Re-run only the extraction steps (summarize, extract_assets, extract_flows) with
 
 ### `POST /api/models/{id}/analyze`
 
-Run the pre-flight gap analysis against this model's own stored description — deterministic checks plus one LLM pass, returning gaps and `is_sufficient`. Needs viewer on the model's project when auth is on. For analyzing a draft description that isn't saved as a model yet, use `POST /api/analyze` instead. Rate-limited like `/extract` above.
+Run the pre-flight gap analysis against this model's own stored description — deterministic checks plus one LLM pass, returning gaps and `is_sufficient` (and `contradictions` the LLM found within the description, usually empty). Needs viewer on the model's project when auth is on. For analyzing a draft description that isn't saved as a model yet, use `POST /api/analyze` instead. Rate-limited like `/extract` above.
 
 ### `GET /api/models/{id}/stats`
 
@@ -125,11 +125,23 @@ List persisted architecture diagrams for a model, ordered by position. Image byt
 
 Get one diagram's full content, including image bytes for PNG/JPG diagrams.
 
+### `GET /api/models/{id}/versions`
+
+The model's saved versions, newest first, without their snapshots: `number`, `kind` (`run`, `extract` or `imported`), `run_id`, `threat_count`, `created_by`, `created_at`. Every completed run, completed extraction and CLI run saves one; models finished before versions existed got a `v1` of kind `imported` at upgrade. A failed run saves none. Only the newest `MODEL_VERSION_RETENTION` (default 20) are kept; numbers are never reused. Viewer.
+
+### `GET /api/models/{id}/versions/{number}`
+
+One version's metadata plus `snapshot`: its threats (with the status they had then), assets, flows, trust boundaries, gap summaries, code summary, usage, assumptions, `run_config` (provider, model, framework, iterations, temperature, scoring method, AI flag) and the input diagrams' ids and hashes. Read-only: approving, comments and assignees apply to the current version only. `404` if the model has no such version. Viewer.
+
 ### `GET /api/models/{head_id}/diff`
 
-Compare two models by embedding similarity.
+Compare threats by embedding similarity, either between two models or between two versions of one model. Pass exactly one of `base_id` and `base_version` (`400` otherwise).
 
-**Query params:** `base_id` (UUID, required)
+**Query params:**
+- `base_id` — another model (completed) to compare `head_id`'s current threats against. Returns `base_model_id`, `head_model_id`, `summary` and `threats`.
+- `base_version` — a version of `head_id` to compare from.
+- `head_version` — with `base_version`: the version to compare to, a number or `current` (default; the live model, `409` while a run is in progress). The response has `model_id`, `base_version`, `head_version`, `summary`, `threats`, and `context`: for `assets`, `flows` and `trust_boundaries`, the rows `added` and `removed`, the pairs `renamed` and `changed`, and an `unchanged` count. Rows are matched by the key the pipeline generated them with, so a renamed asset is a rename, not a removal and an addition.
+- `threshold` — cosine similarity needed to pair two threats (0–1, default 0.75).
 
 ---
 
@@ -452,25 +464,41 @@ Run the pre-flight gap analysis on a description without starting the full pipel
   "description": "...",
   "assumptions": ["TLS terminates at the load balancer", "..."],
   "framework": "STRIDE",
-  "has_ai_components": false
+  "has_ai_components": false,
+  "mermaid_diagrams": ["flowchart LR\n  web[Web App] --> api[API]"]
 }
 ```
 
-Only `description` is required (1–50,000 characters). `assumptions` defaults to `[]` (at most 200 entries), `framework` to `STRIDE` (`STRIDE`, `MAESTRO` or `HYBRID`), `has_ai_components` to `false`.
+Only `description` is required (1–50,000 characters). `assumptions` defaults to `[]` (at most 200 entries), `framework` to `STRIDE` (`STRIDE`, `MAESTRO` or `HYBRID`), `has_ai_components` to `false`, `mermaid_diagrams` to `[]` (at most 5 sources, 100 KB each and 200 KB in all; used only for the contradiction check).
 
-**Response:** `AnalyzeBundleResponse`, one result for each part:
+The LLM pass runs on the default provider's fast model when one is configured, and gets 30 s: a call still running then is cancelled and that part of the response holds the deterministic results only.
+
+**Response:** `AnalyzeBundleResponse`, one result for each part, plus the contradictions:
 
 ```json
 {
   "description": {
     "gaps": [{"field": "trust_boundaries", "severity": "warning", "message": "..."}],
-    "is_sufficient": true
+    "is_sufficient": true,
+    "contradictions": []
   },
   "assumptions": {
     "gaps": [{"field": "out_of_scope", "severity": "info", "message": "..."}],
     "is_sufficient": true
-  }
+  },
+  "contradictions": [
+    {
+      "kind": "hash_algorithm",
+      "severity": "warning",
+      "left": {"source": "description", "excerpt": "…passwords are hashed with bcrypt…"},
+      "right": {"source": "assumptions", "excerpt": "Legacy accounts keep MD5 hashes."},
+      "message": "..."
+    }
+  ],
+  "llm_skipped": null
 }
 ```
 
 Description gaps have severity `warning` or `error`; assumption gaps can also be `info`. `is_sufficient` is `true` when that part has no `error` gap.
+
+`contradictions` are claims in two inputs (`description`, `assumptions`, `diagram`) that can't both be true. Deterministic kinds: `hash_algorithm`, `transport_encryption`, `authentication`, `exposure` (one side in each of two inputs; a single input saying both isn't reported), `data_store` (named in one input, not another) and `diagram_node` (a Mermaid node label the description doesn't mention, at most 5). An empty `excerpt` means that side is the absence. The LLM may add more, `other` included; its quotes must be found in the inputs it names, and it never repeats a kind already found for the same pair of inputs. `description.contradictions` is always empty here (the merged list is the top-level one). `llm_skipped` is `"timeout"` when the 30 s budget ran out.

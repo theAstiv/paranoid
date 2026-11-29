@@ -28,7 +28,7 @@ paranoid run <description-file> [OPTIONS]
 | `--format` | `simple` | Output format: `simple` (JSON), `full` (JSON), `sarif`, `markdown`, `pdf` |
 | `-o`, `--output` | none | Write the result to this file (extension added for `sarif`/`markdown`/`pdf`). **Without `-o` no file is written**: every run is saved to the database, and the run prints `Saved as model <id>; export with 'paranoid models export <id> --format …'` |
 | `-d`, `--diagram` | — | Architecture diagram: `.png`, `.jpg` (vision), or `.mmd`/`.txt` (Mermaid text). Repeatable — up to 5 diagrams per run, each a named view (e.g. deployment, data flow) |
-| `--code` | — | Path to a local repo — grounded threats via context-link MCP |
+| `--code` | — | Path to a local repo — grounded threats via context-link (1.5.0+): its HTTP routes become the code summary's entry points, and the most relevant code (≤ 50 KB) goes to the summary. The index is kept in `<data>/code_index/` (beside `DEPS_CACHE_DIR`), not in the repo. Without context-link the run continues without code context |
 | `--enrich` | off | Generate attack trees + Gherkin test cases per threat after pipeline |
 | `--scoring-method` | `dread` | Risk scoring: `dread`, `cvss` (CVSS v3.1 base score instead) or `both`. The LLM proposes CVSS metrics; scores are always computed by the built-in calculator. Rule-engine and dependency threats get deterministic default vectors |
 | `--manifest` | — | `package.json` for dependency capability analysis (needs Semgrep, see [`paranoid deps`](#paranoid-deps)) |
@@ -183,6 +183,22 @@ paranoid models review <model-id> --status <status> [--source llm|rule_engine] [
 ```
 
 Set every matching threat's status (`approved`, `rejected`, `pending`, `mitigated`), optionally only threats from one source. Answering "n" at the prompt cancels with exit code 0.
+
+### `paranoid models versions`
+
+```bash
+paranoid models versions <model-id> [--json]
+```
+
+List the model's saved versions, newest first: number, kind (`run`, `extract`, `imported`), threat count and date. Every completed run, context extraction and CLI run saves one (see `MODEL_VERSION_RETENTION`).
+
+### `paranoid models diff`
+
+```bash
+paranoid models diff <model-id> --from N [--to M|current] [--threshold 0.75] [--json]
+```
+
+Compare two versions of a model: threats added, removed or changed, and assets, flows and trust boundaries added, removed, renamed or changed. `--to` defaults to `current`, the model as it is now. `--json` prints the same body as `GET /api/models/{id}/diff?base_version=N&head_version=M`.
 
 ---
 

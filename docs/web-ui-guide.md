@@ -61,8 +61,9 @@ A step-by-step wizard for creating a threat model.
 The wizard checks your input for gaps before you spend a run on it. Nothing here stops a run unless you turn on strict mode.
 
 - **Description step, 80+ characters**: an instant in-browser keyword check for missing authentication, trust boundaries, data flows and external systems ("Description looks complete" when none are missing).
-- **200+ characters**: the wizard sends the description and assumptions to `POST /api/analyze/` 600 ms after you stop typing. The server runs the same deterministic checks, then asks the default provider for a deeper pass; if the provider fails, you get the deterministic gaps only. Results appear as **Description coverage (AI)** on the Description step (collapsed) and **Assumptions coverage (AI)** on the Assumptions step, and update as you edit either.
-- **Review & Run** repeats both panels under **Pre-flight analysis** when they found anything. **Block run on error-severity gaps** (off by default) disables the Run button while any error-severity gap remains.
+- **200+ characters**: the wizard sends the description, the assumptions and the text of any Mermaid diagrams to `POST /api/analyze/` 600 ms after you stop typing. The server runs the same deterministic checks, then asks the default provider (its fast model, when one is configured) for a deeper pass; if the provider fails, returns malformed output or takes more than 30 s, you get the deterministic gaps only, with a note when it was the time limit. Results appear as **Description coverage (AI)** on the Description step (collapsed) and **Assumptions coverage (AI)** on the Assumptions step, and update as you edit either.
+- **Consistency** on the Assumptions step lists contradictions between your inputs, quoting both sides: bcrypt in one place and MD5 in another, TLS vs an `http://` URL, "no authentication" vs JWT, internet-facing vs internal-only, a data store named in one input but not another, or a diagram node the description never mentions. The AI pass can add others it finds.
+- **Review & Run** repeats the panels under **Pre-flight analysis** when they found anything. **Block run on error-severity gaps** (off by default) disables the Run button while any error-severity gap or contradiction remains.
 
 ---
 

@@ -39,7 +39,7 @@ A step routed to the fast model that fails with a non-transient error (anything 
 - **CLI, per run:** `--fast-model <id>` overrides the active provider's fast model; `--fast-model=` (the `=` form — an empty value after a bare space is swallowed by PowerShell before it reaches the program) runs every step on the main model. `--step-model STEP=fast|main` (repeatable) replaces `STEP_MODELS` for that run. See the [CLI reference](cli-reference.md).
 - **Settings page:** the *Fast model* field edits the fast model of the provider selected above it (`FAST_MODEL`, `FAST_MODEL_OPENAI`, `FAST_MODEL_BEDROCK` or `FAST_MODEL_OLLAMA`). Leave it empty to turn routing off for that provider. Like the other non-key settings it is held in memory and resets to the environment value on restart.
 
-The Run Summary on the Results page lists each step's model and its input / output / cache-read / cache-write tokens, so you can see what the fast model actually served. For CLI runs, the usage summary also includes a `pre_flight` row when the description/assumptions gap check made an LLM call (it often doesn't — deterministic checks skip it when they already found enough signal), so pre-flight spend isn't dropped from the run's totals.
+The Run Summary on the Results page lists each step's model and its input / output / cache-read / cache-write tokens, so you can see what the fast model actually served. For CLI runs, the usage summary also includes a `pre_flight` row when the description/assumptions gap check made an LLM call (it often doesn't — deterministic checks skip it when they already found enough signal), so pre-flight spend isn't dropped from the run's totals. The wizard's pre-flight (`POST /api/analyze/`) also runs on the fast model when one is configured for the default provider, and gives the LLM 30 s before returning the deterministic results.
 
 **Recommended models by provider:**
 
@@ -71,6 +71,7 @@ The Run Summary on the Results page lists each step's model and its input / outp
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DB_PATH` | `./data/paranoid.db` | SQLite database file path |
+| `MODEL_VERSION_RETENTION` | `20` | Versions (snapshots of completed runs and extractions) kept per model; the oldest are deleted when a new one is saved. `0` keeps every version |
 
 ---
 
@@ -114,7 +115,7 @@ The Run Summary on the Results page lists each step's model and its input / outp
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CONTEXT_LINK_BINARY` | auto | Explicit path to the `context-link` binary; if unset, Paranoid searches `./bin/context-link` then `PATH` |
+| `CONTEXT_LINK_BINARY` | auto | Explicit path to the `context-link` binary (1.5.0 or later); if unset or missing, Paranoid searches the install's `bin/` (`/app/bin` in the image, never the current directory) then `PATH` |
 | `TRUSTED_PROXIES` | — | Comma-separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is believed for rate limiting; empty = header ignored, limits key on the socket peer. With auth on and this empty, startup logs a warning: behind a proxy, every user shares one rate-limit bucket |
 | `ADDITIONAL_GIT_HOSTS` | — | Extra git clone hosts beyond `github.com`, `gitlab.com`, `bitbucket.org`; comma-separated exact hostnames (no wildcards); e.g. `git.company.com,git.internal.net` |
 | `SEED_COLLECTIONS` | all 16 | Comma-separated subset of rule engine seed collections to load; unknown names raise a startup error; e.g. `stride,auth,cloud` |

@@ -12,6 +12,12 @@ from typing import Any
 
 import click
 
+from backend.code.context_link import (
+    CodeContextUnavailable,
+    ContextLinkNotFoundError,
+    code_index_db_for,
+    extract_code_context,
+)
 from backend.config import Settings
 from backend.deps.analyze import (
     DEFAULT_MAX_DIRECT_DEPENDENCIES,
@@ -20,8 +26,6 @@ from backend.deps.analyze import (
 from backend.export.sarif import export_sarif, to_sarif_uri
 from backend.image import sanitize_diagram_name, validate_diagram_set
 from backend.image.errors import DiagramValidationError
-from backend.mcp.client import MCPCodeExtractor
-from backend.mcp.errors import MCPBinaryNotFoundError, MCPError
 from backend.models.api import AnalyzeBundleResponse
 from backend.models.enums import Framework
 from backend.models.extended import AttackTree, CodeContext, DiagramData, TestSuite
@@ -205,62 +209,40 @@ async def _extract_code_context(
     settings: Settings,
     quiet: bool,
 ) -> CodeContext | None:
-    """Extract code context from repository using MCP.
+    """Extract code context from a local repository with context-link.
+
+    The index goes under ``<data>/code_index/``, never into the repository (BB-121).
 
     Args:
         code_path: Path to code repository
-        description: System description for semantic search
+        description: System description, used as the extraction query
         settings: Application settings
         quiet: Suppress console output
 
     Returns:
-        CodeContext if extraction successful, None if MCP unavailable or fails
+        CodeContext if extraction successful, None if context-link is missing or fails
     """
+    if not quiet:
+        click.echo(f"Code source: {code_path}")
+        click.echo("Extracting code context with context-link...")
     try:
-        async with MCPCodeExtractor(
-            project_root=str(code_path),
-            binary_path=settings.context_link_binary or None,
-            timeout_seconds=120,
-        ) as extractor:
-            if not quiet:
-                click.echo(f"Code source: {code_path}")
-                click.echo("Extracting code context via context-link MCP server...")
-
-            code_context = await extractor.extract_context(
-                description=description,
-                max_bytes=50_000,
-            )
-
-            if not quiet:
-                click.echo(
-                    f"Extracted {len(code_context.files)} files "
-                    f"({sum(len(f.content.encode('utf-8')) for f in code_context.files)} bytes)"
-                )
-
-            return code_context
-
-    except MCPBinaryNotFoundError as e:
+        code_context = await extract_code_context(
+            code_path,
+            db_path=code_index_db_for(code_path, settings.deps_cache_dir),
+            query=description,
+            binary=settings.context_link_binary.strip() or None,
+            repository=code_path.resolve().name,
+        )
+    except ContextLinkNotFoundError as e:
         if not quiet:
-            click.secho(
-                f"Warning: context-link binary not found: {e}",
-                fg="yellow",
-            )
-            click.secho(
-                "Continuing without code context. "
-                "Set CONTEXT_LINK_BINARY or place binary in ./bin/",
-                fg="yellow",
-            )
-        return None
-
-    except MCPError as e:
-        if not quiet:
-            click.secho(
-                f"Warning: MCP extraction failed: {e}",
-                fg="yellow",
-            )
+            click.secho(f"Warning: {e}", fg="yellow")
             click.secho("Continuing without code context.", fg="yellow")
         return None
-
+    except CodeContextUnavailable as e:
+        if not quiet:
+            click.secho(f"Warning: code context unavailable: {e}", fg="yellow")
+            click.secho("Continuing without code context.", fg="yellow")
+        return None
     except Exception as e:
         if not quiet:
             click.secho(
@@ -269,6 +251,14 @@ async def _extract_code_context(
             )
             click.secho("Continuing without code context.", fg="yellow")
         return None
+
+    if not quiet:
+        total = sum(len(f.content.encode("utf-8")) for f in code_context.files)
+        click.echo(
+            f"Extracted {len(code_context.files)} files and "
+            f"{len(code_context.routes)} routes ({total} bytes)"
+        )
+    return code_context
 
 
 async def _run_pre_flight(
@@ -439,7 +429,10 @@ def _parse_step_models(
     "--code",
     type=click.Path(exists=True, file_okay=False, path_type=Path),
     default=None,
-    help="Path to code repository for MCP-based code context extraction",
+    help=(
+        "Path to a code repository: context-link extracts routes and the most relevant "
+        "code (index kept under data/code_index/, not in the repository)"
+    ),
 )
 @click.option(
     "--diagram",
@@ -1004,7 +997,7 @@ async def _run_pipeline_async(
         output_path: JSON output file path (if specified)
         output_format: JSON format (simple or full)
         quiet: Whether to suppress real-time output
-        code_path: Optional path to code repository for MCP extraction
+        code_path: Optional path to code repository for context-link extraction
         diagram_paths: Architecture diagram paths (.png, .jpg, .jpeg, .mmd/.txt), 0-5
         content: Input file content for code context extraction
         strict: Exit with code 2 if error-severity gaps found

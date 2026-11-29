@@ -112,7 +112,7 @@ class Settings(BaseSettings):
     # Database settings
     db_path: str = "./data/paranoid.db"
 
-    # MCP settings
+    # Code context (context-link)
     context_link_binary: str = (
         ""  # Empty = auto-detect; set CONTEXT_LINK_BINARY env var to override
     )
@@ -160,6 +160,10 @@ class Settings(BaseSettings):
     # Distinct from min_iteration_count (input-validation bound on user-supplied values);
     # min_iterations is the execution-time floor applied inside the pipeline runner.
     min_iterations: int = Field(default=1, ge=1)
+
+    # Snapshots kept per model (threat_model_versions); the oldest are pruned
+    # when a new one is written. 0 keeps every version.
+    model_version_retention: int = Field(default=20, ge=0)
 
     # Optional shared secret for PATCH /config.  When set, callers must
     # supply a matching X-Config-Secret header.  Empty string = no auth

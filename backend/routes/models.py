@@ -23,8 +23,20 @@ from backend.auth.dependencies import (
     require_role,
     visible_project_ids,
 )
+from backend.code.context_link import (
+    CodeContextUnavailable,
+    ContextLinkNotFoundError,
+    extract_code_context,
+)
 from backend.config import settings
-from backend.db import crud, crud_activity, crud_live_runs, crud_projects, kept_context
+from backend.db import (
+    crud,
+    crud_activity,
+    crud_live_runs,
+    crud_projects,
+    kept_context,
+    versions,
+)
 from backend.db.component_links import (
     relink_boundary,
     relink_flow,
@@ -52,8 +64,6 @@ from backend.image import (
     validate_diagram_set,
 )
 from backend.image.errors import DiagramValidationError
-from backend.mcp.client import MCPCodeExtractor
-from backend.mcp.errors import MCPBinaryNotFoundError
 from backend.models.api import (
     AnalyzeDescriptionResponse,
     CreateAssetRequest,
@@ -73,7 +83,7 @@ from backend.models.enums import (
     ThreatStatus,
     is_valid_model_status_transition,
 )
-from backend.models.extended import CodeContext, DiagramData
+from backend.models.extended import CodeContext, DiagramData, SnapshotRunConfig, VersionKind
 from backend.models.state import (
     Asset,
     AssetsList,
@@ -731,8 +741,40 @@ async def _batch(what: str, model_id: str) -> AsyncGenerator[aiosqlite.Connectio
             logger.error("Failed to save the %s of model %s", what, model_id, exc_info=True)
 
 
+def _snapshot_run_config(
+    record: dict,
+    iterations: int | None,
+    temperature: float | None,
+    has_ai: bool | None,
+    event: PipelineEvent,
+) -> SnapshotRunConfig:
+    """The configuration a run or extract ran with, as its version records it."""
+    completed = (event.data or {}).get("iterations_completed")
+    return SnapshotRunConfig(
+        provider=record.get("provider"),
+        model=record.get("model"),
+        framework=record.get("framework"),
+        iterations=iterations,
+        iterations_completed=completed if isinstance(completed, int) else None,
+        temperature=temperature,
+        scoring_method=record.get("scoring_method") or "dread",
+        has_ai_components=has_ai,
+    )
+
+
+def _current_run_id(model_id: str) -> str | None:
+    run = live_runs.get_run(model_id)
+    return run.run_id if run is not None else None
+
+
 async def _persist_pipeline_event(
-    model_id: str, event: PipelineEvent, *, save_dependency_scans: bool = True
+    model_id: str,
+    event: PipelineEvent,
+    *,
+    save_dependency_scans: bool = True,
+    version_kind: VersionKind = "run",
+    run_config: SnapshotRunConfig | None = None,
+    created_by: str | None = None,
 ) -> None:
     """Persist data from a pipeline event to the database.
 
@@ -743,6 +785,11 @@ async def _persist_pipeline_event(
     Seeded extraction events carry the model's own stored context back, so
     they are not saved again. save_dependency_scans=False when the run reused
     the stored scans, which are still in place.
+
+    A completed COMPLETE event also writes the model's next version
+    (backend/db/versions.py), of version_kind, in the same transaction as the
+    threats: a run whose threats fail to commit leaves no version, and a
+    failed run never reaches here (its COMPLETE is not "completed").
     """
     if not event.data or event.status != "completed" or event.data.get("seeded"):
         return
@@ -828,64 +875,85 @@ async def _persist_pipeline_event(
 
     elif event.step == PipelineStep.COMPLETE:
         threats_list: ThreatsList | None = event.data.get("threats")
-        if threats_list and hasattr(threats_list, "threats"):
+        has_threats = bool(threats_list and hasattr(threats_list, "threats"))
+        if has_threats:
             model_record = await crud.get_threat_model(model_id)
             sys_description = (model_record or {}).get("description", "")
             assets = await crud.list_assets(model_id)
             flows = await crud.list_flows(model_id)
 
-            # One transaction for the whole list: it was a commit (an fsync) per
-            # threat while the SSE stream waited (review P1).
-            async with _batch("threats", model_id) as conn:
-                for threat in threats_list.threats:
-                    try:
-                        confidence = score_threat_confidence(threat, assets, flows, sys_description)
-                        dread = threat.dread
-                        cvss_vector = to_vector_string(threat.cvss) if threat.cvss else None
-                        await crud.create_threat(
-                            model_id=model_id,
-                            name=threat.name,
-                            description=threat.description,
-                            target=threat.target,
-                            impact=threat.impact,
-                            likelihood=threat.likelihood,
-                            mitigations=threat.mitigations,
-                            stride_category=(
-                                threat.stride_category.value if threat.stride_category else None
-                            ),
-                            maestro_category=(
-                                threat.maestro_category.value if threat.maestro_category else None
-                            ),
-                            dread_score=dread.score if dread else None,
-                            dread_damage=dread.damage if dread else None,
-                            dread_reproducibility=dread.reproducibility if dread else None,
-                            dread_exploitability=dread.exploitability if dread else None,
-                            dread_affected_users=dread.affected_users if dread else None,
-                            dread_discoverability=dread.discoverability if dread else None,
-                            iteration_number=threat.iteration_number or 1,
-                            source=threat.source,
-                            confidence=confidence,
-                            dependency_ref=(
-                                threat.dependency_ref.model_dump()
-                                if threat.dependency_ref
-                                else None
-                            ),
-                            attack_techniques=(
-                                [t.model_dump() for t in threat.attack_techniques]
-                                if threat.attack_techniques
-                                else None
-                            ),
-                            cvss_vector=cvss_vector,
-                            cvss_score=threat.cvss_score,
-                            cvss_severity=threat.cvss_severity,
-                            conn=conn,
-                        )
-                    except Exception:
-                        logger.warning(
-                            "Failed to persist threat '%s'",
-                            getattr(threat, "name", "unknown"),
-                            exc_info=True,
-                        )
+        if version_kind == "extract":
+            # An extract clears the threats; the old gaps and summaries describe them.
+            outputs = versions.RunOutputs()
+        else:
+            cs = event.data.get("code_summary")
+            outputs = versions.RunOutputs(
+                gap_summaries=[str(g) for g in event.data.get("gaps") or []],
+                code_summary=cs.model_dump(mode="json") if hasattr(cs, "model_dump") else cs,
+                usage_summary=event.data.get("usage"),
+            )
+
+        # One transaction for the whole list: it was a commit (an fsync) per
+        # threat while the SSE stream waited (review P1). The version goes in
+        # the same one.
+        async with _batch("threats", model_id) as conn:
+            for threat in threats_list.threats if has_threats else []:
+                try:
+                    confidence = score_threat_confidence(threat, assets, flows, sys_description)
+                    dread = threat.dread
+                    cvss_vector = to_vector_string(threat.cvss) if threat.cvss else None
+                    await crud.create_threat(
+                        model_id=model_id,
+                        name=threat.name,
+                        description=threat.description,
+                        target=threat.target,
+                        impact=threat.impact,
+                        likelihood=threat.likelihood,
+                        mitigations=threat.mitigations,
+                        stride_category=(
+                            threat.stride_category.value if threat.stride_category else None
+                        ),
+                        maestro_category=(
+                            threat.maestro_category.value if threat.maestro_category else None
+                        ),
+                        dread_score=dread.score if dread else None,
+                        dread_damage=dread.damage if dread else None,
+                        dread_reproducibility=dread.reproducibility if dread else None,
+                        dread_exploitability=dread.exploitability if dread else None,
+                        dread_affected_users=dread.affected_users if dread else None,
+                        dread_discoverability=dread.discoverability if dread else None,
+                        iteration_number=threat.iteration_number or 1,
+                        source=threat.source,
+                        confidence=confidence,
+                        dependency_ref=(
+                            threat.dependency_ref.model_dump() if threat.dependency_ref else None
+                        ),
+                        attack_techniques=(
+                            [t.model_dump() for t in threat.attack_techniques]
+                            if threat.attack_techniques
+                            else None
+                        ),
+                        cvss_vector=cvss_vector,
+                        cvss_score=threat.cvss_score,
+                        cvss_severity=threat.cvss_severity,
+                        conn=conn,
+                    )
+                except Exception:
+                    logger.warning(
+                        "Failed to persist threat '%s'",
+                        getattr(threat, "name", "unknown"),
+                        exc_info=True,
+                    )
+            await versions.try_create_version(
+                model_id,
+                version_kind,
+                conn=conn,
+                run_id=_current_run_id(model_id),
+                created_by=created_by,
+                run_config=run_config,
+                outputs=outputs,
+            )
+        if has_threats:
             await try_link_model_components(model_id)
 
         dependency_context = event.data.get("dependency_context")
@@ -966,6 +1034,8 @@ async def run_pipeline(
     discard_model_on_reject: Annotated[bool, Form()] = False,
     _rate: None = Depends(pipeline_rate_limit),
     _authz: None = Depends(require_role("editor", "model_id", "model")),
+    # Defaulted so a direct call (tests) needs no user; FastAPI always resolves it.
+    user: Annotated[dict | None, Depends(get_current_user)] = None,
 ) -> StreamingResponse:
     """Run the threat modeling pipeline, streaming SSE progress events.
 
@@ -1113,6 +1183,7 @@ async def run_pipeline(
         raise
     max_iterations = record.get("iteration_count", settings.default_iterations)
     temperature = await _run_temperature(record)
+    created_by = (user or {}).get("id")
 
     async def run_events() -> AsyncGenerator[str, None]:
         seeded_assets: AssetsList | None = None
@@ -1220,25 +1291,37 @@ async def run_pipeline(
                 message=f"Extracting code context from '{source_row['name']}'...",
             ).to_sse_format()
             try:
-                async with MCPCodeExtractor(
-                    str(clone_dir_for(code_source_id)),
-                    db_path=str(index_db_for(code_source_id)),
-                ) as extractor:
-                    code_context = await extractor.extract_context(record["description"])
+                # Not --no-index: extract's incremental index is a no-op on an
+                # unchanged clone, rebuilds an index the temp dir lost on a
+                # restart, and re-parses what a context-link upgrade's
+                # migrations marked stale (route tables).
+                code_context = await extract_code_context(
+                    clone_dir_for(code_source_id),
+                    db_path=index_db_for(code_source_id),
+                    query=record["description"],
+                    repository=source_row["name"],
+                )
                 yield PipelineEvent(
                     step=PipelineStep.SUMMARIZE_CODE,
                     status="completed",
                     message=(
-                        f"Extracted {len(code_context.files)} code files "
-                        f"from '{source_row['name']}'"
+                        f"Extracted {len(code_context.files)} code files and "
+                        f"{len(code_context.routes)} routes from '{source_row['name']}'"
                     ),
                 ).to_sse_format()
-            except MCPBinaryNotFoundError as exc:
+            except ContextLinkNotFoundError as exc:
                 logger.warning("context-link binary not found, skipping code context: %s", exc)
                 yield PipelineEvent(
                     step=PipelineStep.SUMMARIZE_CODE,
                     status="failed",
                     message="context-link binary not found — continuing without code context.",
+                ).to_sse_format()
+            except CodeContextUnavailable as exc:
+                logger.warning("Code context unavailable for source %s: %s", code_source_id, exc)
+                yield PipelineEvent(
+                    step=PipelineStep.SUMMARIZE_CODE,
+                    status="failed",
+                    message=f"Code context unavailable — continuing without: {str(exc)[:200]}",
                 ).to_sse_format()
             except Exception as exc:
                 logger.warning(
@@ -1278,7 +1361,13 @@ async def run_pipeline(
                     scoring_method=record.get("scoring_method") or "dread",
                 ):
                     await _persist_pipeline_event(
-                        model_id, event, save_dependency_scans=reused_scans is None
+                        model_id,
+                        event,
+                        save_dependency_scans=reused_scans is None,
+                        run_config=_snapshot_run_config(
+                            record, max_iterations, temperature, has_ai, event
+                        ),
+                        created_by=created_by,
                     )
                     yield event.to_sse_format()
 
@@ -1723,6 +1812,7 @@ async def extract_model_context(
     model_id: str,
     _rate: None = Depends(enrichment_rate_limit),
     _authz: None = Depends(require_role("editor", "model_id", "model")),
+    user: Annotated[dict | None, Depends(get_current_user)] = None,
 ) -> StreamingResponse:
     """Run only the summarize + extract steps (no threat generation), streaming SSE.
 
@@ -1738,7 +1828,7 @@ async def extract_model_context(
     The old generated context and the threats are only cleared once the new
     extraction has produced its flows, so a provider that is down, or fails
     part-way, leaves the model as it was. Dependency scans are kept for the
-    next Re-run.
+    next Re-run. A completed extraction is saved as an 'extract' version.
     """
     record = await crud.get_threat_model(model_id)
     if record is None:
@@ -1749,6 +1839,9 @@ async def extract_model_context(
     framework = Framework(record.get("framework", "STRIDE"))
     max_iterations = record.get("iteration_count", settings.default_iterations)
     temperature = await _run_temperature(record)
+    created_by = (user or {}).get("id")
+    has_ai = record.get("has_ai_components")
+    has_ai = None if has_ai is None else bool(has_ai)
 
     async def extract_events() -> AsyncGenerator[str, None]:
         held: list[PipelineEvent] = []
@@ -1820,7 +1913,15 @@ async def extract_model_context(
                             replaced = True
                             for held_event in held:
                                 await _persist_pipeline_event(model_id, held_event)
-                    await _persist_pipeline_event(model_id, event)
+                    await _persist_pipeline_event(
+                        model_id,
+                        event,
+                        version_kind="extract",
+                        run_config=_snapshot_run_config(
+                            record, max_iterations, temperature, has_ai, event
+                        ),
+                        created_by=created_by,
+                    )
                     yield event.to_sse_format()
         except Exception:
             logger.exception("Extraction pipeline failed for model %s", model_id)

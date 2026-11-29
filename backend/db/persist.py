@@ -31,6 +31,7 @@ from backend.db.crud import (
     update_threat_model_status,
 )
 from backend.db.maestro_tags import try_tag_model_assets
+from backend.db.versions import try_create_version
 from backend.deps.analyze import dependency_scan_rows
 from backend.models.dependencies import DependencyContext
 from backend.models.enums import Framework
@@ -66,7 +67,7 @@ async def persist_pipeline_result(
     Writes in dependency order: threat_model → assets → flows →
     trust_boundaries → threat_sources → threats → attack_trees → test_cases →
     dependency_scans → model_diagrams. Sets model status to "completed" on
-    success.
+    success and saves the content as the model's version 1.
 
     Non-fatal: any exception is caught and logged — the caller always
     receives either a model_id string or None on failure.
@@ -318,4 +319,6 @@ async def _persist(
         logger.debug(f"Persisted {len(diagrams)} diagram(s)")
 
     await update_threat_model_status(model_id, "completed")
+    # v1 of the new model; a failure here is logged and leaves the model as saved.
+    await try_create_version(model_id, "run")
     return model_id

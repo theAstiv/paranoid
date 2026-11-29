@@ -4,12 +4,16 @@ All LLM calls are mocked via a minimal async provider double.
 No API keys or network access required.
 """
 
+import asyncio
+
 import pytest
 
 from backend.models.api import (
     AnalyzeAssumptionsResponse,
     AnalyzeDescriptionResponse,
     AssumptionsGap,
+    Contradiction,
+    ContradictionSide,
     DescriptionGap,
 )
 from backend.pipeline.pre_flight import (
@@ -429,3 +433,138 @@ async def test_analyze_bundle_runs_concurrently(monkeypatch):
     )
     assert result.description is not None
     assert result.assumptions is not None
+
+
+# ── analyze_bundle — contradictions, timeout, malformed output ───────────────
+
+# Clean enough that both LLM calls run (no error, <3 description gaps, <4 assumption gaps).
+_CONTRA_DESC = (
+    "A REST API authenticates users via JWT and sends order data to an external "
+    "Postgres database inside a private VPC. The API is internet-facing. "
+    "User passwords are hashed with bcrypt."
+)
+_CONTRA_ASSUMPTIONS = [
+    "Legacy accounts still keep passwords as MD5 hashes in the database.",
+    "Out of scope: the third-party payment processor.",
+]
+
+
+class _SlowProvider:
+    name = "mock-slow"
+    model = "mock"
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        pass
+
+    async def generate_structured(self, *a, **kw):
+        await asyncio.sleep(10)
+        raise AssertionError("should have been cancelled")
+
+
+class _ContradictionProvider:
+    """Returns the given LLM contradictions (or raises a malformed-output error)."""
+
+    def __init__(self, contradictions=None, malformed=False):
+        self._contradictions = contradictions or []
+        self._malformed = malformed
+        self.name = "mock"
+        self.model = "mock"
+        self.prompts = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        pass
+
+    async def generate_structured(self, prompt, response_model, **kwargs):
+        self.prompts.append(prompt)
+        if response_model is AnalyzeDescriptionResponse:
+            if self._malformed:
+                # What a provider raises when the JSON doesn't fit the schema.
+                AnalyzeDescriptionResponse.model_validate({"gaps": "nope", "contradictions": 3})
+            return AnalyzeDescriptionResponse(
+                gaps=[], is_sufficient=True, contradictions=self._contradictions
+            )
+        return AnalyzeAssumptionsResponse(gaps=[], is_sufficient=True)
+
+
+def _contradiction(kind, left, right):
+    return Contradiction(
+        kind=kind,
+        severity="warning",
+        left=ContradictionSide(source=left[0], excerpt=left[1]),
+        right=ContradictionSide(source=right[0], excerpt=right[1]),
+        message="m",
+    )
+
+
+@pytest.mark.asyncio
+async def test_analyze_bundle_reports_deterministic_contradictions():
+    result = await analyze_bundle(
+        description=_CONTRA_DESC,
+        assumptions=_CONTRA_ASSUMPTIONS,
+        provider=_ContradictionProvider(),
+    )
+    assert [c.kind for c in result.contradictions] == ["hash_algorithm"]
+    assert result.llm_skipped is None
+
+
+@pytest.mark.asyncio
+async def test_analyze_bundle_timeout_falls_back_to_deterministic_results():
+    result = await analyze_bundle(
+        description=_CONTRA_DESC,
+        assumptions=_CONTRA_ASSUMPTIONS,
+        provider=_SlowProvider(),
+        llm_timeout=0.05,
+    )
+    assert result.llm_skipped == "timeout"
+    assert [c.kind for c in result.contradictions] == ["hash_algorithm"]
+    assert result.description.gaps == _deterministic_gaps(_CONTRA_DESC)
+    assert result.assumptions.gaps == _deterministic_assumptions_gaps(_CONTRA_ASSUMPTIONS)
+
+
+@pytest.mark.asyncio
+async def test_analyze_bundle_malformed_llm_output_falls_back():
+    result = await analyze_bundle(
+        description=_CONTRA_DESC,
+        assumptions=_CONTRA_ASSUMPTIONS,
+        provider=_ContradictionProvider(malformed=True),
+    )
+    assert result.llm_skipped is None
+    assert [c.kind for c in result.contradictions] == ["hash_algorithm"]
+    assert result.description.gaps == _deterministic_gaps(_CONTRA_DESC)
+
+
+@pytest.mark.asyncio
+async def test_analyze_bundle_merges_verified_llm_contradictions():
+    novel = _contradiction(
+        "other",
+        ("description", "inside a private VPC"),
+        ("assumptions", "third-party payment processor"),
+    )
+    duplicate = _contradiction(
+        "hash_algorithm", ("description", "bcrypt"), ("assumptions", "MD5 hashes")
+    )
+    invented = _contradiction(
+        "other", ("description", "admins share one password"), ("assumptions", "")
+    )
+    provider = _ContradictionProvider(contradictions=[novel, duplicate, invented])
+    diagram = "flowchart LR\n  api[REST API] --> db[(Postgres)]"
+    result = await analyze_bundle(
+        description=_CONTRA_DESC,
+        assumptions=_CONTRA_ASSUMPTIONS,
+        provider=provider,
+        diagrams=[diagram],
+    )
+    assert [c.kind for c in result.contradictions] == ["hash_algorithm", "other"]
+    assert result.contradictions[1] == novel
+    # The merged list lives on the bundle only.
+    assert result.description.contradictions == []
+    # The gap LLM call sees the assumptions and the diagram for its contradictions list.
+    desc_prompt = next(p for p in provider.prompts if p.startswith("<description>"))
+    assert "<assumptions>" in desc_prompt
+    assert f"<architecture_diagram>\n{diagram}\n</architecture_diagram>" in desc_prompt
