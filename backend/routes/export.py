@@ -11,10 +11,10 @@ from fastapi.responses import JSONResponse, Response
 from backend.auth.dependencies import require_role
 from backend.db import crud
 from backend.db.maestro_tags import get_model_coverage, parse_categories
-from backend.export.context_diagram import context_to_mermaid
+from backend.export.context_diagram import context_to_mermaid, split_generated_diagram
 from backend.export.markdown import export_markdown
 from backend.export.pdf import export_pdf
-from backend.export.report_inputs import gather_report_inputs
+from backend.export.report_inputs import gather_report_inputs, stored_code_routes
 from backend.export.sarif import export_sarif, sanitize_source_file, threat_from_row
 from backend.models.api import ExportFormat
 from backend.models.state import ThreatsList
@@ -122,6 +122,9 @@ async def export_model(
     assets = await crud.list_assets(model_id)
     flows = await crud.list_flows(model_id)
     trust_boundaries = await crud.list_trust_boundaries(model_id)
+    stored_diagrams = await crud.list_model_diagrams(model_id)
+    _, edited = split_generated_diagram(stored_diagrams)
+    code_routes, route_count = stored_code_routes(model)
     return JSONResponse(
         content={
             "model": model,
@@ -133,9 +136,16 @@ async def export_model(
             "flows": flows,
             "trust_boundaries": trust_boundaries,
             "maestro_coverage": await get_model_coverage(model_id),
-            # Uploaded diagrams (images as base64) and the one drawn from the context.
-            "diagrams": [_diagram_json(d) for d in await crud.list_model_diagrams(model_id)],
-            "context_diagram": context_to_mermaid(assets, flows, trust_boundaries) or None,
+            # The stored input set as it is (images as base64; a saved edit of the
+            # context diagram is the row named "generated"), the diagram drawn from
+            # the context now, and that saved edit's source on its own. Data, not a
+            # report: every field is kept, each under its own name.
+            "diagrams": [_diagram_json(d) for d in stored_diagrams],
+            "context_diagram": context_to_mermaid(
+                assets, flows, trust_boundaries, routes=code_routes, route_count=route_count
+            )
+            or None,
+            "context_diagram_edited": (edited or {}).get("content") or None,
         },
         headers={
             "Content-Disposition": f'attachment; filename="{safe_title}.json"',

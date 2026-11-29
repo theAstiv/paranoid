@@ -12,7 +12,8 @@ import aiosqlite
 
 from backend.db.connection import db
 from backend.db.kept_context import endpoint_key
-from backend.image.validation import sanitize_diagram_name
+from backend.image.errors import DiagramValidationError
+from backend.image.validation import MAX_DIAGRAMS, MAX_TOTAL_MERMAID_BYTES, sanitize_diagram_name
 from backend.models.enums import DiagramFormat
 from backend.models.extended import DiagramData
 
@@ -1391,6 +1392,70 @@ async def replace_model_diagrams(model_id: str, diagrams: list[dict[str, Any]]) 
 
     logger.info(f"Replaced model diagram(s) for model {model_id} with {len(diagram_ids)} row(s)")
     return diagram_ids
+
+
+async def upsert_named_mermaid_diagram(model_id: str, name: str, content: str) -> str:
+    """Save ``content`` as the model's Mermaid diagram called ``name``, replacing it if present.
+
+    For the edited context diagram (Phase 2 D9): it joins the stored set like an
+    uploaded diagram, so the set's limits apply to it. The count (at most
+    ``MAX_DIAGRAMS``) and the Mermaid budget (``MAX_TOTAL_MERMAID_BYTES`` across
+    the set) are checked inside the same BEGIN IMMEDIATE transaction as the
+    write, so two saves can't both slip under a limit. A new row goes last.
+
+    Returns the row's id.
+
+    Raises:
+        DiagramValidationError: the save would exceed a limit; nothing is written.
+    """
+    size = len(content.encode("utf-8"))
+    now = now_iso()
+    async with db.writer() as conn:
+        async with conn.execute(
+            "SELECT id, kind, name, position, LENGTH(CAST(content AS BLOB)) AS bytes "
+            "FROM model_diagrams WHERE model_id = ? ORDER BY position ASC, created_at ASC",
+            (model_id,),
+        ) as cursor:
+            rows = [dict(row) for row in await cursor.fetchall()]
+
+        existing = next(
+            (r for r in rows if r["kind"] == "mermaid" and r["name"] == name),
+            None,
+        )
+        others = [r for r in rows if existing is None or r["id"] != existing["id"]]
+        if len(others) + 1 > MAX_DIAGRAMS:
+            raise DiagramValidationError(
+                f"This model already has {len(others)} diagrams; the limit is {MAX_DIAGRAMS}. "
+                "Remove one by uploading a smaller set on the next run."
+            )
+        mermaid_total = sum(r["bytes"] or 0 for r in others if r["kind"] == "mermaid") + size
+        if mermaid_total > MAX_TOTAL_MERMAID_BYTES:
+            raise DiagramValidationError(
+                f"Mermaid diagrams would total {mermaid_total / 1024:.0f}KB "
+                f"(max {MAX_TOTAL_MERMAID_BYTES / 1024:.0f}KB across a model's diagrams)."
+            )
+
+        if existing is not None:
+            await conn.execute(
+                "UPDATE model_diagrams SET content = ?, size_bytes = ?, updated_at = ? WHERE id = ?",
+                (content, size, now, existing["id"]),
+            )
+            diagram_id = existing["id"]
+        else:
+            diagram_id = generate_id()
+            position = max((r["position"] for r in rows), default=-1) + 1
+            await conn.execute(
+                """
+                INSERT INTO model_diagrams (
+                    id, model_id, name, kind, content, media_type, size_bytes,
+                    position, created_at, updated_at
+                ) VALUES (?, ?, ?, 'mermaid', ?, NULL, ?, ?, ?, ?)
+                """,
+                (diagram_id, model_id, name, content, size, position, now, now),
+            )
+
+    logger.info(f"Saved Mermaid diagram {name!r} ({diagram_id}) for model {model_id}")
+    return diagram_id
 
 
 async def list_model_diagrams(

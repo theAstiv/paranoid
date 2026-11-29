@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte'
 import { get } from 'svelte/store'
 import NewModel from './NewModel.svelte'
@@ -49,6 +49,15 @@ beforeEach(() => {
   listCodeSources.mockResolvedValue([])
   checkMermaidSource.mockResolvedValue(null)
   analyzeBundle.mockReset()
+})
+
+// An image upload starts a FileReader.readAsDataURL that no test waits for, and
+// jsdom finishes it in a setImmediate. Under CI load that callback could run after
+// the environment was torn down and throw "Expected an Uint8Array" as an unhandled
+// error, failing the run although every test passed. Let it finish here instead.
+afterEach(async () => {
+  await new Promise((resolve) => setImmediate(resolve))
+  await new Promise((resolve) => setImmediate(resolve))
 })
 
 describe('NewModel — step 0 (title & framework)', () => {
