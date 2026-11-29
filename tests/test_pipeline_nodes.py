@@ -8,7 +8,14 @@ import pytest
 from pydantic import ValidationError
 
 from backend.models.enums import AssetType, Framework, MaestroCategory
-from backend.models.extended import AttackTree, CodeContext, CodeFile, CodeSummary, TestSuite
+from backend.models.extended import (
+    AttackTree,
+    CodeContext,
+    CodeFile,
+    CodeRoute,
+    CodeSummary,
+    TestSuite,
+)
 from backend.models.state import (
     Asset,
     AssetsList,
@@ -23,7 +30,7 @@ from backend.models.state import (
 )
 from backend.pipeline import nodes, prompts
 from backend.pipeline.nodes import helpers
-from backend.pipeline.nodes.summary import _deterministic_code_summary
+from backend.pipeline.nodes.summary import MAX_ROUTE_ENTRY_POINTS, _deterministic_code_summary
 from backend.providers.base import ProviderError
 from tests.fixtures.pipeline import (
     make_assets,
@@ -938,7 +945,7 @@ async def test_generate_attack_tree_raises_on_provider_error():
 
 
 # ---------------------------------------------------------------------------
-# Code context tests (MCP code-as-input)
+# Code context tests (code-as-input)
 # ---------------------------------------------------------------------------
 
 
@@ -975,6 +982,90 @@ async def test_summarize_code_deterministic_fallback():
     # Deterministic fallback should still extract basic info
     assert len(result.tech_stack) > 0
     assert len(result.raw_summary) > 0
+
+
+def _routes(count: int) -> list[CodeRoute]:
+    return [
+        CodeRoute(method="GET", path=f"/items/{i}", handler=f"get_{i}", file="app.py", line=i + 1)
+        for i in range(count)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_summarize_code_takes_entry_points_from_routes_not_the_llm(mock_provider):
+    code_context = make_code_context().model_copy(
+        update={
+            "routes": [
+                CodeRoute(
+                    method="POST",
+                    path="/api/login",
+                    handler="login",
+                    file="app/main.py",
+                    line=8,
+                    framework="fastapi",
+                ),
+                CodeRoute(method="POST", path="/orders/:id/refund", file="web/server.js", line=9),
+            ]
+        }
+    )
+
+    result = await nodes.summarize_code(code_context=code_context, provider=mock_provider)
+
+    assert result.entry_points == [
+        "POST /api/login → login (app/main.py:8)",
+        "POST /orders/:id/refund (web/server.js:9)",
+    ]
+    # The rest of the summary is still the LLM's.
+    assert result.raw_summary == make_code_summary().raw_summary
+
+
+@pytest.mark.asyncio
+async def test_summarize_code_without_routes_keeps_the_llm_entry_points(mock_provider):
+    result = await nodes.summarize_code(code_context=make_code_context(), provider=mock_provider)
+
+    assert result.entry_points == make_code_summary().entry_points
+
+
+@pytest.mark.asyncio
+async def test_summarize_code_fallback_also_uses_routes():
+    provider = MockProvider()
+    provider.error_types.add(CodeSummary)
+    code_context = make_code_context().model_copy(update={"routes": _routes(2)})
+
+    result = await nodes.summarize_code(code_context=code_context, provider=provider)
+
+    assert result.entry_points == [
+        "GET /items/0 → get_0 (app.py:1)",
+        "GET /items/1 → get_1 (app.py:2)",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_summarize_code_caps_route_entry_points(mock_provider):
+    code_context = make_code_context().model_copy(update={"routes": _routes(30)})
+
+    result = await nodes.summarize_code(code_context=code_context, provider=mock_provider)
+
+    assert len(result.entry_points) == MAX_ROUTE_ENTRY_POINTS + 1
+    assert result.entry_points[-1] == f"+{30 - MAX_ROUTE_ENTRY_POINTS} more routes"
+
+
+def test_format_code_context_lists_routes_escaped():
+    code_context = make_code_context().model_copy(
+        update={
+            "routes": [CodeRoute(method="GET", path="/users/<id>", handler="show", file="a.py")]
+        }
+    )
+
+    result = helpers.format_code_context(code_context)
+
+    assert "## HTTP routes (entry points)" in result
+    assert "- GET /users/&lt;id&gt; → show (a.py)" in result
+    assert "<id>" not in result
+
+
+def test_format_code_context_has_no_routes_section_without_routes():
+    assert "HTTP routes" not in helpers.format_code_context(make_code_context())
 
 
 def test_format_code_context_helper():

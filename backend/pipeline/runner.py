@@ -569,7 +569,7 @@ class PipelineRunner:
             framework: STRIDE or MAESTRO framework
             architecture_diagram: DEPRECATED - use diagrams instead
             assumptions: Optional list of assumptions
-            code_context: Optional code context from MCP
+            code_context: Optional code context from context-link
             diagrams: Optional diagrams (PNG/JPG/Mermaid), 1 or more. Validated
                 as a set (count/total-size caps, duplicate-name resolution)
                 at the start of this call.
@@ -713,7 +713,7 @@ class PipelineRunner:
         # A pre-analyzed context is used as-is; a raw manifest is analyzed here.
         # Any failure (network, a hostile tarball, a malformed manifest, or
         # exceeding deps_analysis_timeout_seconds) degrades exactly like an
-        # unavailable MCP code source: a warning event, dependency_context=None,
+        # unavailable code source: a warning event, dependency_context=None,
         # and the pipeline continues without it.
         #
         # Skipped entirely when stop_after="extraction": that path returns

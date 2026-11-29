@@ -4,7 +4,7 @@
 
 **Open-source, self-hosted, iterative threat modeling powered by LLMs.**
 
-Paranoid takes system descriptions (text, diagrams, or code via MCP) and produces comprehensive STRIDE + MAESTRO threat models through an LLM-powered pipeline with deterministic fallback. Configure 1–15 automated iteration passes, then review threats in a human-in-the-loop approve/reject cycle.
+Paranoid takes system descriptions (text, diagrams, or code via context-link) and produces comprehensive STRIDE + MAESTRO threat models through an LLM-powered pipeline with deterministic fallback. Configure 1–15 automated iteration passes, then review threats in a human-in-the-loop approve/reject cycle.
 
 ## Features
 
@@ -19,7 +19,7 @@ Paranoid takes system descriptions (text, diagrams, or code via MCP) and produce
 - **Editable Context**: add, edit or delete assets, flows and trust boundaries on the Results page; edits relink threats and appear in exports. Re-run generates threats from the context as you left it, and Re-extract regenerates it while keeping your edits; to fix the context a CLI run uses, pass `--seeded-assets` / `--seeded-flows`
 - **Model Diff**: compare two models by embedding similarity (new / removed / unchanged threats)
 - **Model Routing**: per-pipeline-step fast/main model selection (e.g. Haiku for extraction, Sonnet for threat generation); the routed extraction steps cost about two-thirds less ([measured](docs/benchmarks.md#2-model-routing)), and the steps that write the threat text never leave the main model
-- **Code-as-Input**: Semantic code extraction via context-link MCP (`--code /path/to/repo`)
+- **Code-as-Input**: HTTP routes and the most relevant code, extracted by [context-link](https://github.com/context-link-mcp/context-link) 1.5.0+ (`--code /path/to/repo`, or a code source in the web UI)
 - **Image-as-Input**: Multiple architecture diagrams per run — up to 5 named views (deployment, data flow, etc.) via a repeatable `-d` on the CLI (`-d arch.png -d flow.mmd`) or the API's `diagrams[]` field, rendered with a proper ELK layout
 - **Deterministic Rule Engine**: 362 curated patterns (STRIDE, MAESTRO, OWASP, MITRE ATT&CK/ATLAS, CAPEC, cloud misconfigs) across 16 seed files
 - **Export Formats**: JSON, SARIF (GitHub Security), Markdown, PDF

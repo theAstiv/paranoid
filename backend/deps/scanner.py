@@ -3,7 +3,7 @@
 Wraps `semgrep scan --config backend/deps/rules/js ...` as a subprocess.
 Semgrep missing, crashing, or timing out degrades to a `status` on the
 returned profile plus a log line — never an exception to callers, matching
-the optional-tool pattern used for context-link (backend/mcp/client.py).
+the optional-tool pattern used for context-link (backend/code/context_link.py).
 """
 
 import asyncio

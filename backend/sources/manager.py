@@ -18,7 +18,7 @@ Design constraints:
   - ``asyncio.Event`` signals cancellation for the DELETE-during-indexing
     path; the task checks it between steps and kills any running subprocess.
   - context-link binary is optional: if absent the source reaches ``ready``
-    without a code index (MCP features unavailable for that source).
+    without a code index (a run's extract then builds one, or runs without code).
 """
 
 import asyncio
@@ -376,14 +376,10 @@ def _publish(source_id: str, event: SourceEvent) -> None:
 
 def _resolve_context_link_binary() -> str | None:
     """Find the context-link binary: explicit setting → ./bin/ → PATH."""
-    explicit = settings.context_link_binary.strip()
-    if explicit and Path(explicit).is_file():
-        return explicit
-    repo_bin = Path(__file__).resolve().parent.parent.parent / "bin" / "context-link"
-    if repo_bin.is_file():
-        return str(repo_bin)
-    found = shutil.which("context-link")
-    return found
+    # Imported here: backend.code.context_link imports subprocess_env from this module.
+    from backend.code.context_link import resolve_context_link_binary
+
+    return resolve_context_link_binary()
 
 
 def _walk_stats(path: Path) -> tuple[int, int]:
@@ -688,7 +684,7 @@ async def _do_clone_and_index(  # noqa: PLR0911
     try:
         # Its own minimal environment: no PAT, no server secrets (review S8).
         idx_rc, _, idx_err = await _run_subprocess(
-            [cl_binary, "index", str(clone_dir), "--db-path", str(cl_db)],
+            [cl_binary, "index", "--project-root", str(clone_dir), "--db-path", str(cl_db)],
             cancel_event,
             env=subprocess_env(),
         )

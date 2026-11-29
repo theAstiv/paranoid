@@ -112,7 +112,7 @@ class Settings(BaseSettings):
     # Database settings
     db_path: str = "./data/paranoid.db"
 
-    # MCP settings
+    # Code context (context-link)
     context_link_binary: str = (
         ""  # Empty = auto-detect; set CONTEXT_LINK_BINARY env var to override
     )

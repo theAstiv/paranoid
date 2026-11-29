@@ -325,6 +325,24 @@ async def test_delete_removes_clone_dir(client, monkeypatch, tmp_path):
     assert not clone_dir.exists()
 
 
+@pytest.mark.asyncio
+async def test_delete_removes_the_index_db_and_its_lock(client, monkeypatch):
+    monkeypatch.setattr(mgr, "schedule_clone_and_index", _no_schedule)
+    resp = await _create(client)
+    source_id = resp.json()["id"]
+    from backend.sources.paths import index_db_for
+
+    idx_db = index_db_for(source_id)
+    lock = idx_db.with_name(idx_db.name + ".lock")
+    idx_db.write_bytes(b"")
+    lock.write_bytes(b"")
+
+    await client.delete(f"/api/sources/{source_id}")
+
+    assert not idx_db.exists()
+    assert not lock.exists()
+
+
 # ---------------------------------------------------------------------------
 # GET /api/sources/{id}/events
 # ---------------------------------------------------------------------------

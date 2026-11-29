@@ -20,8 +20,8 @@ docker compose up --build
 ### Build arguments
 
 ```bash
-# Pin context-link version
-CONTEXT_LINK_VERSION=1.0.0 docker compose build
+# Pin context-link version (1.5.0 or later: Paranoid reads its extract schema_version 2)
+CONTEXT_LINK_VERSION=1.5.0 docker compose build
 
 # Use a larger embedding model
 EMBEDDING_MODEL=BAAI/bge-base-en-v1.5 docker compose build

@@ -4,7 +4,7 @@ services:
       context: .
       args:
         # context-link release to download (see github.com/context-link-mcp/context-link/releases)
-        CONTEXT_LINK_VERSION: ${CONTEXT_LINK_VERSION:-1.0.0}
+        CONTEXT_LINK_VERSION: ${CONTEXT_LINK_VERSION:-1.5.0}
         # fastembed model to pre-bake into the image
         EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}
     ports:
@@ -70,7 +70,7 @@ services:
       # CONFIG_SECRET comes from env_file (long values are unsafe to
       # interpolate — see comment near env_file above).
 
-      # ── MCP / context-link ────────────────────────────────────────────────
+      # ── context-link (code indexing) ──────────────────────────────────────
       # Leave empty to use the binary baked into the image (bin/context-link).
       # Set to an absolute path to use a binary mounted from the host.
       - CONTEXT_LINK_BINARY=${CONTEXT_LINK_BINARY:-}

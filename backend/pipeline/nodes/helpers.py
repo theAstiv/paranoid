@@ -10,6 +10,7 @@ from backend.models.dependencies import DependencyContext
 from backend.models.enums import CapabilityCategory, DiagramFormat, Framework
 from backend.models.extended import (
     CodeContext,
+    CodeRoute,
     CodeSummary,
     DiagramData,
     ImageContent,
@@ -212,6 +213,19 @@ def extract_controls(description: str, max_items: int = 15) -> list[str]:
     return controls
 
 
+_MAX_PROMPT_ROUTES = 60
+
+
+def format_route(route: CodeRoute) -> str:
+    """``METHOD path → handler (file:line)``; the handler part only when it is linked."""
+    text = f"{route.method} {route.path}"
+    if route.handler:
+        text += f" → {route.handler}"
+    if route.file:
+        text += f" ({route.file}:{route.line})" if route.line else f" ({route.file})"
+    return text
+
+
 def format_code_context(code_context: CodeContext) -> str:
     """Format CodeContext as XML-tagged text for inclusion in prompts.
 
@@ -219,12 +233,23 @@ def format_code_context(code_context: CodeContext) -> str:
     structured XML block for the full code context (used in summarize()).
 
     Args:
-        code_context: Code context from MCP extraction
+        code_context: Code context from context-link
 
     Returns:
         Formatted XML string with repository and file contents
     """
     code_text = f"Repository: {code_context.repository}\n\n"
+    if code_context.routes:
+        shown = code_context.routes[:_MAX_PROMPT_ROUTES]
+        code_text += "## HTTP routes (entry points)\n"
+        # Flask-style paths (/users/<id>) would otherwise read as XML tags.
+        code_text += "".join(
+            "- " + format_route(route).replace("<", "&lt;").replace(">", "&gt;") + "\n"
+            for route in shown
+        )
+        if len(code_context.routes) > len(shown):
+            code_text += f"- +{len(code_context.routes) - len(shown)} more routes\n"
+        code_text += "\n"
     for file in code_context.files:
         # Escape any XML special characters in content
         safe_content = file.content.replace("<", "&lt;").replace(">", "&gt;")

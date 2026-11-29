@@ -230,8 +230,10 @@ async def delete_source(
     if clone_dir.exists():
         await asyncio.to_thread(shutil.rmtree, clone_dir, True)
     idx_db = index_db_for(source_id)
-    if idx_db.exists():
-        await asyncio.to_thread(idx_db.unlink, True)
+    # context-link 1.5 leaves an empty <db>.lock beside the DB (its cross-process index lock).
+    for path in (idx_db, idx_db.with_name(idx_db.name + ".lock")):
+        if path.exists():
+            await asyncio.to_thread(path.unlink, True)
 
     await crud.delete_code_source(source_id)
     # Purge all per-source module state so create→delete cycles don't accumulate
