@@ -97,6 +97,16 @@ data: {"step": "generate_threats", "iteration": 1, "status": "completed", "threa
 data: {"step": "complete", "status": "completed", "total_threats": 23}
 ```
 
+**Carried review decisions.** A re-run keeps the review of threats it generates again. Before the old threats are cleared, their final statuses, edits and comment threads are saved into the version they came from, in the same transaction as the clear. When the run completes, each new threat is matched to that version's threats: same STRIDE and MAESTRO category, embedding similarity ≥ 0.97. A matched threat takes its predecessor's status (approved, rejected or mitigated; a DREAD-only change still matches). Its comments and `threat` notifications move to the new threat id, and approved and mitigated threats are re-embedded for RAG. Unmatched new threats are `pending`. Comment rows on threats the run dropped are deleted; their threads stay readable in the old version's `snapshot.comments`. The decisions are read from the version, not from memory, so a run that fails after clearing the threats loses nothing: the next successful run carries them from the same version. The `complete` event's `data` then has `carried_review`:
+
+| Field | Description |
+|-------|-------------|
+| `from_version` | The version the decisions came from: the latest `run` or `imported` version (an `extract` version holds no threats) |
+| `decisions` | Threats that got a non-`pending` status from it |
+| `matched` | All matched threats, including `pending` ones whose comments moved |
+
+The event's `message` ends with "· carried N review decisions from vM" when `decisions` > 0. `carried_review` is absent on a model's first run, which has no version to carry from.
+
 ### `GET /api/models/{id}/context`
 
 Get extracted context (assets, flows, trust boundaries) for editing before or after a run.
@@ -131,7 +141,7 @@ The model's saved versions, newest first, without their snapshots: `number`, `ki
 
 ### `GET /api/models/{id}/versions/{number}`
 
-One version's metadata plus `snapshot`: its threats (with the status they had then), assets, flows, trust boundaries, gap summaries, code summary, usage, assumptions, `run_config` (provider, model, framework, iterations, temperature, scoring method, AI flag) and the input diagrams' ids and hashes. Read-only: approving, comments and assignees apply to the current version only. `404` if the model has no such version. Viewer.
+One version's metadata plus `snapshot`: its threats (with the status they had when the next run or extraction replaced them, or when the version was saved if it is still current), `comments` (the threads on those threats, with `username` and `display_name`), assets, flows, trust boundaries, gap summaries, code summary, usage, assumptions, `run_config` (provider, model, framework, iterations, temperature, scoring method, AI flag) and the input diagrams' ids and hashes. Read-only: approving, comments and assignees apply to the current version only. `404` if the model has no such version. Viewer.
 
 ### `GET /api/models/{head_id}/diff`
 

@@ -5,6 +5,8 @@ import logging
 import struct
 from typing import Any
 
+import aiosqlite
+
 from backend.config import settings
 from backend.db.connection import db
 
@@ -147,29 +149,35 @@ async def upsert_threat_vector(
         # Derive a stable integer rowid from the metadata UUID
         vector_rowid = hash(metadata_id) % (2**63)
 
-        # Insert into threat_metadata (including the vector_rowid for future joins)
-        await conn.execute(
-            """
-            INSERT INTO threat_metadata (
-                id, threat_id, source, embedding_model, vector_rowid, created_at, project_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                metadata_id,
-                threat_id,
-                source,
-                settings.embedding_model,
-                vector_rowid,
-                now,
-                project_id,
-            ),
-        )
+        try:
+            # Insert into threat_metadata (including the vector_rowid for future joins)
+            await conn.execute(
+                """
+                INSERT INTO threat_metadata (
+                    id, threat_id, source, embedding_model, vector_rowid, created_at, project_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    metadata_id,
+                    threat_id,
+                    source,
+                    settings.embedding_model,
+                    vector_rowid,
+                    now,
+                    project_id,
+                ),
+            )
 
-        # Insert into threat_vectors with matching rowid
-        await conn.execute(
-            "INSERT INTO threat_vectors (rowid, embedding) VALUES (?, ?)",
-            (vector_rowid, vector_blob),
-        )
+            # Insert into threat_vectors with matching rowid
+            await conn.execute(
+                "INSERT INTO threat_vectors (rowid, embedding) VALUES (?, ?)",
+                (vector_rowid, vector_blob),
+            )
+        except aiosqlite.Error:
+            # Without it the metadata row's open transaction held the write
+            # lock on the shared connection, and every later write timed out.
+            await conn.rollback()
+            raise
         logger.debug(f"Inserted vector for threat {threat_id} (rowid={vector_rowid})")
 
     await conn.commit()
@@ -202,6 +210,35 @@ async def delete_threat_vector(threat_id: str) -> None:
     )
     await conn.commit()
     logger.debug(f"Deleted vector for threat {threat_id}")
+
+
+async def model_vector_rowids(conn: aiosqlite.Connection, model_id: str) -> list[int]:
+    """The threat_vectors rowids of a model's threats, read through ``conn``.
+
+    For a caller about to delete the threats: threat_metadata cascades with
+    them, so the threat_vectors rows (a virtual table, no foreign key) would be
+    left behind with nothing pointing at them. Delete them afterwards with
+    delete_vector_rows.
+    """
+    async with conn.execute(
+        "SELECT tm.vector_rowid FROM threat_metadata tm JOIN threats t ON t.id = tm.threat_id "
+        "WHERE t.model_id = ? AND tm.source != 'seed' AND tm.vector_rowid IS NOT NULL",
+        (model_id,),
+    ) as cursor:
+        return [int(row[0]) for row in await cursor.fetchall()]
+
+
+async def delete_vector_rows(rowids: list[int]) -> None:
+    """Delete threat_vectors rows whose threat_metadata rows are already gone."""
+    if not rowids:
+        return
+    conn = await db.get()
+    try:
+        await conn.executemany("DELETE FROM threat_vectors WHERE rowid = ?", [(r,) for r in rowids])
+    except aiosqlite.Error:
+        await conn.rollback()
+        raise
+    await conn.commit()
 
 
 async def search_similar_threats(

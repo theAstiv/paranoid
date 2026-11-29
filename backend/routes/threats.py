@@ -18,6 +18,7 @@ from backend.config import settings
 from backend.db import crud, crud_activity, crud_projects, vectors
 from backend.db.component_links import relink_threat
 from backend.models.api import BulkStatusRequest, UpdateThreatRequest
+from backend.models.enums import CONFIRMED_THREAT_STATUSES
 from backend.pipeline.runner import PipelineConfig, PipelineRunner
 from backend.providers.base import ProviderError, ProviderRefusalError, create_provider
 from backend.providers.usage import build_run_usage, merge_extra_usage
@@ -36,9 +37,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/threats", tags=["threats"])
 
-# A mitigated threat is still a real one: it stays in the RAG corpus, so
-# marking an approved threat mitigated (BB-130) doesn't drop its embedding.
-_CONFIRMED_STATUSES = frozenset({"approved", "mitigated"})
+# Marking an approved threat mitigated (BB-130) doesn't drop its embedding.
+_CONFIRMED_STATUSES = CONFIRMED_THREAT_STATUSES
 
 
 def _default_runner(model_id: str) -> PipelineRunner:

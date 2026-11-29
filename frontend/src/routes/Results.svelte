@@ -1,21 +1,26 @@
 <script>
   import { onDestroy } from 'svelte'
   import { get } from 'svelte/store'
-  import { link } from 'svelte-spa-router'
+  import { link, push, querystring } from 'svelte-spa-router'
   import {
     getModel, updateModel, getModelAssets, getModelFlows, getModelTrustBoundaries,
     createAsset, updateAsset, deleteAsset,
     createFlow, updateFlow, deleteFlow,
     createTrustBoundary, updateTrustBoundary, deleteTrustBoundary,
     subscribeToRun, followRun, getCommentCounts, getModelDependencies, listModelDiagrams, getModelDiagram,
-    getMaestroCoverage,
+    getMaestroCoverage, listModelVersions, getModelVersion, compareVersions,
   } from '../lib/api.js'
   import {
     currentModel, threats, pipelineEvents, pipelineRunning, abortRun, notify, config,
     currentProject, currentUser,
   } from '../lib/stores.js'
-  import { canEditProject, plural } from '../lib/utils.js'
+  import { canEditProject, plural, relativeTime } from '../lib/utils.js'
   import { watchActiveRun } from '../lib/run_watch.js'
+  import { versionFromQuery, resultsPath, versionDiffPath, previousVersion } from '../lib/versions.js'
+  import VersionPicker from '../components/VersionPicker.svelte'
+  import VersionDelta from '../components/VersionDelta.svelte'
+  import SnapshotThreats from '../components/SnapshotThreats.svelte'
+  import SnapshotContext from '../components/SnapshotContext.svelte'
   import PipelineProgress from '../components/PipelineProgress.svelte'
   import ExportMenu from '../components/ExportMenu.svelte'
   import ResourceList from '../components/ResourceList.svelte'
@@ -76,14 +81,79 @@
   // restart, or stuck before runs outlived their page (BB-71).
   let stopFollowing = null
 
+  // Versions (Phase 2 A5): read-only snapshots of earlier runs and extracts.
+  // `?version=N` shows one instead of the current model; the URL keeps the
+  // choice across a reload. Reviewing, comments and edits stay current-only (D5).
+  let versions = [] // newest first, metadata only
+  let delta = null // { base, head, diff }: the latest version against the one before
+  let versionView = null // the version on screen, with its snapshot
+  let versionError = ''
+  let versionKey = null // `${modelId}:${number}` the view was loaded for
+  $: requestedVersion = versionFromQuery($querystring)
+  $: viewingPast = requestedVersion !== null
+  $: snap = viewingPast ? (versionView?.snapshot ?? null) : null
+  $: if (model && model.id === params.id) showVersion(params.id, requestedVersion)
+
+  async function showVersion(id, number) {
+    const key = `${id}:${number}`
+    if (key === versionKey) return
+    versionKey = key
+    versionView = null
+    versionError = ''
+    if (number === null) return
+    editingTitle = false
+    try {
+      const row = await getModelVersion(id, number)
+      if (versionKey === key) versionView = row
+    } catch (err) {
+      if (versionKey === key) versionError = err.status === 404 ? `This model has no version ${number}.` : err.message
+    }
+  }
+
+  function selectVersion(number) {
+    push(resultsPath(params.id, number))
+  }
+
+  async function loadVersions(id) {
+    let list
+    try {
+      list = await listModelVersions(id)
+    } catch {
+      return // the picker and delta card are extras: the page works without them
+    }
+    if (id !== params.id) return
+    versions = list ?? []
+    const head = versions[0]
+    const base = head ? previousVersion(versions, head.number) : null
+    if (!base) { delta = null; return }
+    try {
+      const diff = await compareVersions(id, base.number, head.number)
+      if (id === params.id) delta = { base: base.number, head: head.number, diff }
+    } catch {
+      if (id === params.id) delta = null
+    }
+  }
+
+  /** The snapshot on screen as a JSON file (D5: an old version can be exported as JSON). */
+  function downloadSnapshot() {
+    if (!versionView) return
+    const blob = new Blob([JSON.stringify(versionView, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${model?.title ?? params.id}-v${versionView.number}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
   $: stoppedReason = $pipelineEvents.find(e => e.step === 'complete')?.data?.stopped_reason ?? ''
-  $: codeAnalysis = $pipelineEvents.find(e => e.step === 'summarize_code' && e.status === 'completed')?.data?.code_summary ?? model?.code_summary ?? null
+  $: codeAnalysis = viewingPast ? (snap?.code_summary ?? null) : $pipelineEvents.find(e => e.step === 'summarize_code' && e.status === 'completed')?.data?.code_summary ?? model?.code_summary ?? null
   // RunUsage from the COMPLETE event's data.usage (backend/models/usage.py) — tokens
   // by model and the fast-model share, no price fields (decided 2026-10-01). Falls
   // back to the persisted `usage` field (threat_models.usage_summary) since
   // pipelineEvents is cleared on mount unless a pipeline run is actively streaming
   // (see switchModel), so a page reload after completion has no live SSE events.
-  $: runUsage = $pipelineEvents.find(e => e.step === 'complete')?.data?.usage ?? model?.usage ?? null
+  $: runUsage = viewingPast ? (snap?.usage_summary ?? null) : $pipelineEvents.find(e => e.step === 'complete')?.data?.usage ?? model?.usage ?? null
   $: guard = runUsage?.coverage_guard ?? null
   // The run's N/A list is tag-based and saved with the run; the coverage panel is
   // computed from the threats. Don't list a category the panel shows as covered.
@@ -174,6 +244,11 @@
     selectedDiagramId = null
     diagramContentCache = {}
     diagramContentError = {}
+    versions = []
+    delta = null
+    versionView = null
+    versionError = ''
+    versionKey = null
   }
 
   async function switchModel(id) {
@@ -207,8 +282,11 @@
     // active_run also covers an extraction, which never sets 'in_progress'.
     if (model.status === 'in_progress' || model.active_run) {
       attachToRun(id)
+      loadVersions(id) // the earlier versions stay viewable during a run
     } else if (model.status === 'completed' || model.status === 'failed') {
       await loadSupplementary()
+    } else {
+      loadVersions(id)
     }
   }
 
@@ -297,6 +375,7 @@
       getMaestroCoverage(params.id).catch(() => null),
     ])
     if (id !== params.id) return
+    loadVersions(id) // a run that just ended added one
     assets = a; flows = f; trustBoundaries = tb
     maestroCoverage = mc
     dependencyScans = deps
@@ -340,7 +419,9 @@
   $: canEdit = canEditProject($currentProject, $currentUser, model?.project_id)
   // Comments are open to viewers, so they follow the archive flag, not canEdit.
   $: archived = !!$currentProject?.is_archived && $currentProject?.id === model?.project_id
-  $: statusActions = canEdit ? (STATUS_ACTIONS[model?.status] ?? []) : []
+  // A past version is read-only for everyone (D5).
+  $: editable = canEdit && !viewingPast
+  $: statusActions = editable ? (STATUS_ACTIONS[model?.status] ?? []) : []
 
   let changingStatus = false
 
@@ -364,7 +445,7 @@
   let titleError = ''
   let savingTitle = false
   $: runActive = $pipelineRunning || polling
-  $: canRename = canEdit && !runActive
+  $: canRename = editable && !runActive
 
   function startRename() {
     titleDraft = model.title
@@ -548,7 +629,7 @@
         {:else}
           <div class="flex items-center gap-1.5 min-w-0">
             <h1 class="text-xl font-semibold text-c-text truncate">{model.title}</h1>
-            {#if canEdit}
+            {#if editable}
               <button type="button" on:click={startRename} disabled={!canRename}
                 aria-label="Rename model"
                 title={canRename ? 'Rename' : 'Renaming is paused while a run is in progress'}
@@ -563,9 +644,27 @@
             {model.status.replace('_', ' ')}
           </span>
           <span class="font-mono text-[11px] text-c-faint">{model.framework}</span>
+          {#if versions.length > 0 || viewingPast}
+            <VersionPicker {versions} selected={requestedVersion} onSelect={selectVersion} />
+          {/if}
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-3">
+        {#if viewingPast}
+          {#if versionView}
+            <button type="button" on:click={downloadSnapshot} class="btn-ghost text-xs px-3 py-1.5">
+              Download JSON
+            </button>
+          {/if}
+          {#if model.status !== 'in_progress'}
+            <a href={versionDiffPath(params.id, requestedVersion)} use:link class="btn-ghost text-xs px-3 py-1.5">
+              Compare with current
+            </a>
+          {/if}
+          <button type="button" on:click={() => selectVersion(null)} class="btn-primary text-xs px-3 py-1.5">
+            Back to current
+          </button>
+        {:else}
         <Assignees modelId={params.id} projectId={model.project_id} />
         <ExportMenu modelId={params.id} />
         {#if canEdit}
@@ -580,7 +679,7 @@
             Re-run
           </button>
         {/if}
-        {#if model.status === 'completed'}
+        {#if model.status === 'completed' || (versions.length > 0 && model.status !== 'in_progress')}
           <a href="/models/{params.id}/diff" use:link class="btn-ghost text-xs px-3 py-1.5">
             Compare
           </a>
@@ -596,11 +695,37 @@
             {action.label}
           </button>
         {/each}
+        {/if}
       </div>
     </div>
 
+    {#if viewingPast}
+      <div class="card px-5 py-4 flex items-start gap-3 border-c-violet/30 bg-c-violet/5" role="status" data-testid="version-banner">
+        <svg class="w-4 h-4 mt-0.5 text-c-violet flex-shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2.5"/></svg>
+        <div class="min-w-0">
+          <p class="text-sm font-medium text-c-violet">
+            You're viewing <span class="font-mono">{versionView ? `v${requestedVersion} · ${versionView.kind} · ${relativeTime(versionView.created_at)}` : `v${requestedVersion}`}</span>, a read-only snapshot
+          </p>
+          <p class="text-xs text-c-muted mt-0.5">
+            Reviewing, comments, assignees and edits apply to the current version only.
+            {#if model.status === 'in_progress' || $pipelineRunning}A run is in progress; the current version will change when it finishes.{/if}
+          </p>
+        </div>
+      </div>
+      {#if versionError}
+        <div class="card px-5 py-4 border-c-high/30 bg-c-high/5" role="alert">
+          <p class="text-sm font-medium text-c-high">Couldn't load this version</p>
+          <p class="text-xs text-c-muted mt-0.5">{versionError}</p>
+        </div>
+      {:else if !snap}
+        <div class="flex justify-center py-12">
+          <div class="w-5 h-5 border-2 border-c-accent border-t-transparent rounded-full animate-spin-slow"></div>
+        </div>
+      {/if}
+    {/if}
+
     <!-- Polling banner -->
-    {#if polling}
+    {#if polling && !viewingPast}
       <div class="card px-5 py-4 flex items-center gap-3 border-c-blue/30 bg-c-blue/5">
         <div class="w-4 h-4 border-2 border-c-blue border-t-transparent rounded-full animate-spin-slow flex-shrink-0"></div>
         <div>
@@ -611,7 +736,7 @@
     {/if}
 
     <!-- Skipped when the pipeline panel already shows the same failure message. -->
-    {#if model.status === 'failed' && model.last_run_failure && !$pipelineRunning && !polling
+    {#if !viewingPast && model.status === 'failed' && model.last_run_failure && !$pipelineRunning && !polling
       && !$pipelineEvents.some(e => e.step === 'complete' && e.message === model.last_run_failure)}
       <div class="card px-5 py-4 border-c-high/30 bg-c-high/5">
         <p class="text-sm font-medium text-c-high">This run did not finish</p>
@@ -620,7 +745,7 @@
     {/if}
 
     <!-- Pipeline progress -->
-    {#if $pipelineRunning || $pipelineEvents.length > 0}
+    {#if !viewingPast && ($pipelineRunning || $pipelineEvents.length > 0)}
       <div class="card p-5">
         <h2 class="text-xs font-semibold text-c-muted uppercase tracking-wide mb-4">Pipeline</h2>
         <PipelineProgress
@@ -637,6 +762,11 @@
           </div>
         {/if}
       </div>
+    {/if}
+
+    <!-- What the latest run or extract changed (Phase 2 A5) -->
+    {#if !viewingPast && delta && !runActive}
+      <VersionDelta modelId={params.id} base={delta.base} head={delta.head} diff={delta.diff} />
     {/if}
 
     <!-- Run summary: token usage by model, no prices (decided 2026-10-01) -->
@@ -804,6 +934,12 @@
       </div>
     {/if}
 
+    {#if viewingPast}
+      {#if snap}
+        <SnapshotThreats threats={snap.threats ?? []} />
+        <SnapshotContext snapshot={snap} />
+      {/if}
+    {:else}
     <!-- Diagram -->
     {#if !$pipelineRunning && diagrams.length > 0}
       <div class="card p-5">
@@ -1024,5 +1160,6 @@
     {/if}
 
     <Comments modelId={params.id} readonly={archived} />
+    {/if}
   {/if}
 </div>
