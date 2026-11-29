@@ -145,6 +145,25 @@ async def test_patch_threat_unapprove_removes_vector(client, saved_threat):
 
 
 @pytest.mark.asyncio
+async def test_patch_threat_mitigated_keeps_its_vector(client, saved_threat):
+    """Marking an approved threat mitigated (BB-130) keeps it in the RAG corpus."""
+    with patch("backend.routes.threats.vectors.upsert_threat_vector", new=AsyncMock()):
+        await client.patch(f"/api/threats/{saved_threat['id']}", json={"status": "approved"})
+
+    with (
+        patch("backend.routes.threats.vectors.upsert_threat_vector", new=AsyncMock()),
+        patch("backend.routes.threats.vectors.delete_threat_vector", new=AsyncMock()) as delete,
+    ):
+        resp = await client.patch(
+            f"/api/threats/{saved_threat['id']}", json={"status": "mitigated"}
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "mitigated"
+    delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_patch_threat_non_status_update_does_not_touch_vectors(client, saved_threat):
     """Editing fields other than status must not call the embed/delete hooks."""
     with (

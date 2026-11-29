@@ -1,5 +1,6 @@
 <script>
   import { link } from 'svelte-spa-router'
+  import { plural } from '../lib/utils.js'
 
   /** @type {{ id: string, title: string, framework: string, status: string, threat_count?: number, created_at: string, description?: string }} */
   export let model
@@ -78,7 +79,7 @@
 
       <div class="flex items-center gap-3 font-mono text-[11px] text-c-faint">
         {#if model.threat_count != null}
-          <span>{model.threat_count} threats</span>
+          <span>{plural(model.threat_count, 'threat')}</span>
         {/if}
         <span>{formatDate(model.created_at)}</span>
       </div>
