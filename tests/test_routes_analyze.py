@@ -141,6 +141,68 @@ def test_post_analyze_passes_assumptions_to_analyzer(tmp_path, monkeypatch):
     assert mock.call_args.kwargs["assumptions"] == ["TLS enforced", "WAF in place"]
 
 
+def test_post_analyze_forwards_mermaid_diagrams_and_timeout(tmp_path, monkeypatch):
+    mock, p1, p2 = _make_client(monkeypatch, tmp_path)
+    diagram = "flowchart LR\n  a[Web App] --> b[API]"
+    with p1, p2:
+        from backend.main import app
+
+        with TestClient(app) as c:
+            res = c.post(
+                "/api/analyze/",
+                json={"description": "Some description", "mermaid_diagrams": [diagram]},
+            )
+    assert res.status_code == 200
+    assert mock.call_args.kwargs["diagrams"] == [diagram]
+    assert mock.call_args.kwargs["llm_timeout"] == 30.0
+
+
+def test_post_analyze_rejects_oversized_mermaid_diagram(tmp_path, monkeypatch):
+    _, p1, p2 = _make_client(monkeypatch, tmp_path)
+    with p1, p2:
+        from backend.main import app
+
+        with TestClient(app) as c:
+            res = c.post(
+                "/api/analyze/",
+                json={"description": "Some description", "mermaid_diagrams": ["x" * 102_401]},
+            )
+    assert res.status_code == 422
+
+
+def test_post_analyze_uses_the_fast_model_when_configured(tmp_path, monkeypatch):
+    from backend.config import settings
+
+    monkeypatch.setattr(settings, "default_provider", "anthropic")
+    monkeypatch.setattr(settings, "default_model", "main-model")
+    monkeypatch.setattr(settings, "fast_model", "fast-model")
+    monkeypatch.setattr(settings, "anthropic_effort", "high")
+    _, p1, p2 = _make_client(monkeypatch, tmp_path)
+    with p1 as create_mock, p2:
+        from backend.main import app
+
+        with TestClient(app) as c:
+            c.post("/api/analyze/", json={"description": "Some description"})
+    kwargs = create_mock.call_args.kwargs
+    assert kwargs["model"] == "fast-model"
+    assert "effort" not in kwargs  # the effort setting is for the main model only
+
+
+def test_post_analyze_uses_the_main_model_without_a_fast_model(tmp_path, monkeypatch):
+    from backend.config import settings
+
+    monkeypatch.setattr(settings, "default_provider", "anthropic")
+    monkeypatch.setattr(settings, "default_model", "main-model")
+    monkeypatch.setattr(settings, "fast_model", "")
+    _, p1, p2 = _make_client(monkeypatch, tmp_path)
+    with p1 as create_mock, p2:
+        from backend.main import app
+
+        with TestClient(app) as c:
+            c.post("/api/analyze/", json={"description": "Some description"})
+    assert create_mock.call_args.kwargs["model"] == "main-model"
+
+
 # ── Deterministic path (real pre_flight logic) ────────────────────────────────
 
 
@@ -170,9 +232,11 @@ def test_post_analyze_empty_assumptions_flags_gap(tmp_path, monkeypatch):
     mock_provider = MagicMock()
     mock_provider.__aenter__ = AsyncMock(return_value=mock_provider)
     mock_provider.__aexit__ = AsyncMock(return_value=None)
-    mock_provider.generate_structured = AsyncMock(
-        return_value=AnalyzeAssumptionsResponse(gaps=[], is_sufficient=True)
-    )
+
+    async def _clean(prompt, response_model, **kwargs):
+        return response_model(gaps=[], is_sufficient=True)
+
+    mock_provider.generate_structured = AsyncMock(side_effect=_clean)
     with patch("backend.routes.analyze.create_provider", return_value=mock_provider):
         from backend.main import app
 

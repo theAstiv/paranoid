@@ -593,18 +593,21 @@ export function analyzeDescription(id) {
  *
  * Returns {
  *   description: { gaps, is_sufficient },
- *   assumptions: { gaps, is_sufficient }
+ *   assumptions: { gaps, is_sufficient },
+ *   contradictions: [{ kind, severity, message, left: { source, excerpt }, right: { source, excerpt } }],
+ *   llm_skipped: 'timeout' | null
  * }
  *
- * @param {{ description: string, assumptions: string[], framework: string, hasAi: boolean, signal?: AbortSignal }} opts
+ * @param {{ description: string, assumptions: string[], mermaidDiagrams?: string[], framework: string, hasAi: boolean, signal?: AbortSignal }} opts
  */
-export function analyzeBundle({ description, assumptions = [], framework = 'STRIDE', hasAi = false, signal }) {
+export function analyzeBundle({ description, assumptions = [], mermaidDiagrams = [], framework = 'STRIDE', hasAi = false, signal }) {
   return request(
     'POST',
     '/analyze/',
     {
       description,
       assumptions,
+      mermaid_diagrams: mermaidDiagrams,
       framework: framework.toUpperCase() === 'HYBRID' ? 'STRIDE' : framework,
       has_ai_components: hasAi,
     },
