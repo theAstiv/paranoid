@@ -446,6 +446,35 @@ describe('ThreatCard', () => {
   })
 })
 
+describe('ThreatCard — Mark mitigated (BB-130)', () => {
+  it('calls onmitigate with the threat', async () => {
+    const onmitigate = vi.fn()
+    render(ThreatCard, { props: { threat: { ...baseThreat, status: 'approved' }, onmitigate } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Mark mitigated' }))
+    expect(onmitigate).toHaveBeenCalledWith(expect.objectContaining({ id: 'threat-1' }))
+  })
+
+  it('is hidden on an already-mitigated threat, which keeps its enrichment links', () => {
+    render(ThreatCard, { props: { threat: { ...baseThreat, status: 'mitigated' }, onmitigate: vi.fn() } })
+    expect(screen.queryByText('Mark mitigated')).toBeNull()
+    expect(screen.getByText('Approve')).toBeInTheDocument()
+    expect(screen.getByText('Attack tree →')).toBeInTheDocument()
+    expect(screen.getByText('Test cases →')).toBeInTheDocument()
+  })
+
+  it('is hidden from a viewer, and where no handler is given', () => {
+    // Approved, so the viewer still sees the action row (its enrichment links).
+    const { unmount } = render(ThreatCard, {
+      props: { threat: { ...baseThreat, status: 'approved' }, canEdit: false, onmitigate: vi.fn() },
+    })
+    expect(screen.getByText('Attack tree →')).toBeInTheDocument()
+    expect(screen.queryByText('Mark mitigated')).toBeNull()
+    unmount()
+    render(ThreatCard, { props: { threat: baseThreat } })
+    expect(screen.queryByText('Mark mitigated')).toBeNull()
+  })
+})
+
 describe('ThreatCard — accessible names (BB-101)', () => {
   it('names the selection checkbox after the threat', () => {
     render(ThreatCard, { props: { threat: baseThreat, selectable: true } })

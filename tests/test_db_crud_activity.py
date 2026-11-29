@@ -124,6 +124,53 @@ async def test_create_and_list_notifications(test_db):
 
 
 @pytest.mark.asyncio
+async def test_list_notifications_resolves_the_model_each_entity_belongs_to(test_db):
+    """BB-65: the bell opens the right page, so each row says which model it's on."""
+    from backend.db import crud, crud_comments
+
+    user = await _make_user("dora")
+    model_id = await crud.create_threat_model(
+        title="M", description="d", provider="anthropic", model="x"
+    )
+    threat_id = await crud.create_threat(
+        model_id=model_id,
+        name="T",
+        description="d",
+        target="X",
+        impact="High",
+        likelihood="High",
+        mitigations=[],
+        stride_category="Spoofing",
+    )
+    on_threat = await crud_comments.create_comment(
+        model_id, user["id"], "hi", entity_type="threat", entity_id=threat_id
+    )
+    on_model = await crud_comments.create_comment(model_id, user["id"], "hello")
+    for entity_type, entity_id in [
+        ("model", model_id),
+        ("threat", threat_id),
+        ("comment", on_threat["id"]),
+        ("comment", on_model["id"]),
+        ("threat", "deleted-threat"),
+        ("project", "some-project"),
+    ]:
+        await crud_activity.create_notification(
+            user["id"], "x", f"{entity_type}:{entity_id}", None, entity_type, entity_id
+        )
+
+    rows = {n["title"]: n for n in await crud_activity.list_notifications(user["id"])}
+    resolved = {title: (n["model_id"], n["comment_entity_type"]) for title, n in rows.items()}
+    assert resolved == {
+        f"model:{model_id}": (model_id, None),
+        f"threat:{threat_id}": (model_id, None),
+        f"comment:{on_threat['id']}": (model_id, "threat"),
+        f"comment:{on_model['id']}": (model_id, None),
+        "threat:deleted-threat": (None, None),
+        "project:some-project": (None, None),
+    }
+
+
+@pytest.mark.asyncio
 async def test_list_notifications_unread_only_filter(test_db):
     user = await _make_user("erin")
     n1 = await crud_activity.create_notification(user["id"], "assigned", "You were assigned")

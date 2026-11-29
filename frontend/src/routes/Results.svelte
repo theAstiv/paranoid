@@ -14,7 +14,7 @@
     currentModel, threats, pipelineEvents, pipelineRunning, abortRun, notify, config,
     currentProject, currentUser,
   } from '../lib/stores.js'
-  import { canEditProject } from '../lib/utils.js'
+  import { canEditProject, plural } from '../lib/utils.js'
   import { watchActiveRun } from '../lib/run_watch.js'
   import PipelineProgress from '../components/PipelineProgress.svelte'
   import ExportMenu from '../components/ExportMenu.svelte'
@@ -162,6 +162,8 @@
     stopPolling()
     if (stopFollowing) { stopFollowing(); pipelineRunning.set(false) }
     followingWizardRun = false
+    editingTitle = false
+    titleError = ''
     model = null
     loading = true
     assets = []; flows = []; trustBoundaries = []
@@ -355,6 +357,63 @@
     }
   }
 
+  // Inline rename (BB-144). Owners and editors only, and not while a run or
+  // extraction is going: the page reloads the model when it ends.
+  let editingTitle = false
+  let titleDraft = ''
+  let titleError = ''
+  let savingTitle = false
+  $: runActive = $pipelineRunning || polling
+  $: canRename = canEdit && !runActive
+
+  function startRename() {
+    titleDraft = model.title
+    titleError = ''
+    editingTitle = true
+  }
+
+  function cancelRename() {
+    editingTitle = false
+    titleError = ''
+  }
+
+  async function saveTitle() {
+    if (savingTitle || !canRename) return
+    const title = titleDraft.trim()
+    if (!title) {
+      titleError = 'The title can’t be empty.'
+      return
+    }
+    if (title === model.title) { cancelRename(); return }
+    const id = params.id
+    savingTitle = true
+    try {
+      const updated = await updateModel(id, { title })
+      if (id !== params.id) return
+      model = { ...model, title: updated.title }
+      currentModel.set(model)
+      editingTitle = false
+      titleError = ''
+    } catch (err) {
+      if (id !== params.id) return
+      titleError = err.message
+      if (err.status === 409) watcher?.check()
+    } finally {
+      savingTitle = false
+    }
+  }
+
+  function onTitleKeydown(event) {
+    if (event.key === 'Enter') { event.preventDefault(); saveTitle() }
+    else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelRename() }
+  }
+
+  /** The input only exists after Rename is clicked, so focusing it is expected. */
+  function focusAndSelect(node) {
+    node.focus()
+    node.select()
+  }
+
   async function selectDiagram(id) {
     selectedDiagramId = id
     const d = diagrams.find(x => x.id === id)
@@ -466,7 +525,39 @@
          at ~1024px; unwrapped, it widened the whole page (BB-28) -->
     <div class="flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0">
-        <h1 class="text-xl font-semibold text-c-text truncate">{model.title}</h1>
+        {#if editingTitle}
+          <div class="flex items-center gap-2">
+            <input
+              type="text"
+              aria-label="Model title"
+              maxlength="200"
+              bind:value={titleDraft}
+              on:keydown={onTitleKeydown}
+              use:focusAndSelect
+              disabled={savingTitle || !canRename}
+              class="min-w-0 w-[420px] max-w-full bg-c-input border border-c-border-strong rounded px-2 py-1 text-xl font-semibold text-c-text focus:outline-none focus:border-c-accent disabled:opacity-50" />
+            <button type="button" on:click={saveTitle} disabled={savingTitle || !canRename}
+              class="btn-primary text-xs px-3 py-1.5 disabled:opacity-50">
+              {savingTitle ? 'Saving…' : 'Save'}
+            </button>
+            <button type="button" on:click={cancelRename} class="btn-ghost text-xs px-3 py-1.5">Cancel</button>
+          </div>
+          {#if titleError}
+            <p class="text-xs text-c-critical mt-1" role="alert">{titleError}</p>
+          {/if}
+        {:else}
+          <div class="flex items-center gap-1.5 min-w-0">
+            <h1 class="text-xl font-semibold text-c-text truncate">{model.title}</h1>
+            {#if canEdit}
+              <button type="button" on:click={startRename} disabled={!canRename}
+                aria-label="Rename model"
+                title={canRename ? 'Rename' : 'Renaming is paused while a run is in progress'}
+                class="flex-shrink-0 p-1 rounded text-c-faint hover:text-c-accent hover:bg-c-accent/10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.5l3 3L7 16H4v-3l9.5-9.5z"/></svg>
+              </button>
+            {/if}
+          </div>
+        {/if}
         <div class="flex items-center gap-2 mt-1">
           <span class="font-mono text-[11px] px-2 py-0.5 rounded-chip border capitalize {STATUS_CHIPS[model.status] ?? 'chip-gray'}">
             {model.status.replace('_', ' ')}
@@ -541,7 +632,7 @@
         {#if !$pipelineRunning && $pipelineEvents.length > 0}
           <div class="mt-4 pt-4 border-t border-c-border flex gap-2">
             <a href="/models/{params.id}/review" use:link class="btn-primary text-sm px-4 py-2">
-              Review {$threats.length} Threats
+              Review {plural($threats.length, 'Threat')}
             </a>
           </div>
         {/if}
@@ -557,7 +648,7 @@
             <div class="flex items-center justify-between text-xs">
               <span class="font-mono text-c-text2">{m.model}</span>
               <span class="font-mono text-c-muted">
-                {m.total_tokens.toLocaleString()} tokens · {m.calls} call{m.calls === 1 ? '' : 's'}
+                {m.total_tokens.toLocaleString()} tokens · {plural(m.calls, 'call')}
               </span>
             </div>
           {/each}
@@ -812,7 +903,7 @@
       <div class="card p-5">
         <div class="flex items-center justify-between mb-3">
           <h2 class="text-xs font-semibold text-c-muted uppercase tracking-wide">
-            {$threats.length} Threats
+            {plural($threats.length, 'Threat')}
           </h2>
           <a href="/models/{params.id}/review" use:link class="text-xs text-c-accent hover:underline">Review all →</a>
         </div>

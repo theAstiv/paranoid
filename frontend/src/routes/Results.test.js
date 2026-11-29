@@ -728,6 +728,92 @@ describe('Results — role gating (BB-62)', () => {
   })
 })
 
+describe('Results — rename (BB-144)', () => {
+  async function openRename() {
+    render(Results, { props: { params: { id: 'm1' } } })
+    await fireEvent.click(await screen.findByRole('button', { name: 'Rename model' }))
+    return screen.getByRole('textbox', { name: 'Model title' })
+  }
+
+  it('saves a new title on Enter', async () => {
+    updateModel.mockResolvedValue({ ...baseModel, title: 'Checkout Service' })
+    const input = await openRename()
+    expect(input.value).toBe('Payments Service')
+
+    await fireEvent.input(input, { target: { value: '  Checkout Service ' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() => expect(updateModel).toHaveBeenCalledWith('m1', { title: 'Checkout Service' }))
+    expect(await screen.findByRole('heading', { name: 'Checkout Service' })).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Model title' })).toBeNull()
+    expect(get(currentModel).title).toBe('Checkout Service')
+  })
+
+  it('cancels on Escape without saving', async () => {
+    const input = await openRename()
+    await fireEvent.input(input, { target: { value: 'Something else' } })
+    await fireEvent.keyDown(input, { key: 'Escape' })
+
+    expect(screen.queryByRole('textbox', { name: 'Model title' })).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Payments Service' })).toBeInTheDocument()
+    expect(updateModel).not.toHaveBeenCalled()
+  })
+
+  it('rejects an empty title', async () => {
+    const input = await openRename()
+    await fireEvent.input(input, { target: { value: '   ' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('can’t be empty')
+    expect(updateModel).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox', { name: 'Model title' })).toBeInTheDocument()
+  })
+
+  it('keeps the edit open and shows the error when the save fails', async () => {
+    updateModel.mockRejectedValue(new Error('title: too long'))
+    const input = await openRename()
+    await fireEvent.input(input, { target: { value: 'New name' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('title: too long'))
+    expect(screen.getByRole('textbox', { name: 'Model title' })).toBeInTheDocument()
+  })
+
+  it('is not offered to a viewer', async () => {
+    currentUser.set({ id: 'u1', is_admin: false })
+    currentProject.set({ id: 'p1', name: 'P', member_role: 'viewer' })
+    render(Results, { props: { params: { id: 'm1' } } })
+    await screen.findByRole('heading', { name: 'Payments Service' })
+    expect(screen.queryByRole('button', { name: 'Rename model' })).toBeNull()
+  })
+
+  it('is disabled while a run is going', async () => {
+    getModel.mockResolvedValue({ ...baseModel, status: 'in_progress' })
+    render(Results, { props: { params: { id: 'm1' } } })
+    await waitFor(() => expect(get(pipelineRunning)).toBe(true))
+    expect(screen.getByRole('button', { name: 'Rename model' })).toBeDisabled()
+  })
+
+  it('locks an open edit when a run starts', async () => {
+    const input = await openRename()
+    await fireEvent.input(input, { target: { value: 'New name' } })
+    pipelineRunning.set(true)
+    await tick()
+
+    expect(input).toBeDisabled()
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    expect(updateModel).not.toHaveBeenCalled()
+  })
+})
+
+describe('Results — plural counts (BB-65)', () => {
+  it('says "1 Threat", not "1 Threats"', async () => {
+    getModel.mockResolvedValue({ ...baseModel, threats: [{ id: 't1', name: 'Only one' }] })
+    render(Results, { props: { params: { id: 'm1' } } })
+    expect(await screen.findByText('1 Threat')).toBeInTheDocument()
+  })
+})
+
 describe('Results — threats and resource panels', () => {
   it('shows the threat summary with up to 5 threats and a "+N more" line', async () => {
     const many = Array.from({ length: 7 }, (_, i) => ({ id: `t${i}`, name: `Threat ${i}`, stride_category: 'Spoofing' }))
@@ -1064,7 +1150,7 @@ describe('Results — a run it did not start', () => {
     expect(get(pipelineRunning)).toBe(true)
     // The progress panel replaces the threat summary and its stale count.
     expect(screen.getByText('Pipeline')).toBeInTheDocument()
-    expect(screen.queryByText('1 Threats')).toBeNull()
+    expect(screen.queryByText('1 Threat')).toBeNull()
   })
 
   it('attaches when a check finds a run started elsewhere', async () => {
