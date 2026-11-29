@@ -184,6 +184,22 @@ paranoid models review <model-id> --status <status> [--source llm|rule_engine] [
 
 Set every matching threat's status (`approved`, `rejected`, `pending`, `mitigated`), optionally only threats from one source. Answering "n" at the prompt cancels with exit code 0.
 
+### `paranoid models versions`
+
+```bash
+paranoid models versions <model-id> [--json]
+```
+
+List the model's saved versions, newest first: number, kind (`run`, `extract`, `imported`), threat count and date. Every completed run, context extraction and CLI run saves one (see `MODEL_VERSION_RETENTION`).
+
+### `paranoid models diff`
+
+```bash
+paranoid models diff <model-id> --from N [--to M|current] [--threshold 0.75] [--json]
+```
+
+Compare two versions of a model: threats added, removed or changed, and assets, flows and trust boundaries added, removed, renamed or changed. `--to` defaults to `current`, the model as it is now. `--json` prints the same body as `GET /api/models/{id}/diff?base_version=N&head_version=M`.
+
 ---
 
 ## `paranoid config`

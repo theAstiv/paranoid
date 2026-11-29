@@ -469,6 +469,52 @@ class ThreatModelResult(BaseModel):
     total_tokens: int | None = None
 
 
+VersionKind = Literal["run", "extract", "imported"]
+
+
+class SnapshotRunConfig(BaseModel):
+    """How the run (or extract) that produced a model version was configured."""
+
+    provider: str | None = None
+    model: str | None = None
+    framework: str | None = None
+    iterations: int | None = None
+    iterations_completed: int | None = None
+    temperature: float | None = None
+    scoring_method: str | None = None
+    has_ai_components: bool | None = None
+
+
+class SnapshotDiagram(BaseModel):
+    """An input diagram as it was when the version was written (content hashed, not copied)."""
+
+    id: str
+    name: str
+    kind: str
+    sha256: str
+
+
+class ModelSnapshot(BaseModel):
+    """A model version's frozen content (threat_model_versions.snapshot).
+
+    Threat, asset, flow and boundary entries are the rows as the CRUD list
+    helpers return them, so a snapshot and the live tables diff the same way.
+    """
+
+    schema_version: int = 1
+    threats: list[dict] = []
+    assets: list[dict] = []
+    flows: list[dict] = []
+    trust_boundaries: list[dict] = []
+    gap_summaries: list[str] = []
+    code_summary: dict | None = None
+    usage_summary: dict | None = None
+    assumptions: list[str] = []
+    run_config: SnapshotRunConfig = Field(default_factory=SnapshotRunConfig)
+    diagrams: list[SnapshotDiagram] = []
+    diagrams_hash: str | None = None
+
+
 class ExportConfig(BaseModel):
     """Configuration for exporting threat models."""
 

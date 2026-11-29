@@ -71,6 +71,7 @@ The Run Summary on the Results page lists each step's model and its input / outp
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DB_PATH` | `./data/paranoid.db` | SQLite database file path |
+| `MODEL_VERSION_RETENTION` | `20` | Versions (snapshots of completed runs and extractions) kept per model; the oldest are deleted when a new one is saved. `0` keeps every version |
 
 ---
 

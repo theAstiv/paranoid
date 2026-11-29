@@ -125,11 +125,23 @@ List persisted architecture diagrams for a model, ordered by position. Image byt
 
 Get one diagram's full content, including image bytes for PNG/JPG diagrams.
 
+### `GET /api/models/{id}/versions`
+
+The model's saved versions, newest first, without their snapshots: `number`, `kind` (`run`, `extract` or `imported`), `run_id`, `threat_count`, `created_by`, `created_at`. Every completed run, completed extraction and CLI run saves one; models finished before versions existed got a `v1` of kind `imported` at upgrade. A failed run saves none. Only the newest `MODEL_VERSION_RETENTION` (default 20) are kept; numbers are never reused. Viewer.
+
+### `GET /api/models/{id}/versions/{number}`
+
+One version's metadata plus `snapshot`: its threats (with the status they had then), assets, flows, trust boundaries, gap summaries, code summary, usage, assumptions, `run_config` (provider, model, framework, iterations, temperature, scoring method, AI flag) and the input diagrams' ids and hashes. Read-only: approving, comments and assignees apply to the current version only. `404` if the model has no such version. Viewer.
+
 ### `GET /api/models/{head_id}/diff`
 
-Compare two models by embedding similarity.
+Compare threats by embedding similarity, either between two models or between two versions of one model. Pass exactly one of `base_id` and `base_version` (`400` otherwise).
 
-**Query params:** `base_id` (UUID, required)
+**Query params:**
+- `base_id` — another model (completed) to compare `head_id`'s current threats against. Returns `base_model_id`, `head_model_id`, `summary` and `threats`.
+- `base_version` — a version of `head_id` to compare from.
+- `head_version` — with `base_version`: the version to compare to, a number or `current` (default; the live model, `409` while a run is in progress). The response has `model_id`, `base_version`, `head_version`, `summary`, `threats`, and `context`: for `assets`, `flows` and `trust_boundaries`, the rows `added` and `removed`, the pairs `renamed` and `changed`, and an `unchanged` count. Rows are matched by the key the pipeline generated them with, so a renamed asset is a rename, not a removal and an addition.
+- `threshold` — cosine similarity needed to pair two threats (0–1, default 0.75).
 
 ---
 
