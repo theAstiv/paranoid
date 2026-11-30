@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0-rc1] - 2026-11-30
+
+Release candidate for 1.7.0, "one model, iterated well": a run's state lives in the database, every run saves a version you can browse and diff, a re-run keeps your review decisions, code context comes from `context-link extract`, and the wizard checks your inputs against each other. A pre-release, so `pip install paranoid-cli` still installs 1.6.3; use `pip install --pre paranoid-cli` or `paranoid-cli==1.7.0rc1` to try it, and `theAstiv/paranoid/action@v1.7.0-rc1` for the GitHub Action (`@v1` stays on 1.6.3).
+
+**Upgrading:**
+- Migrations 0019–0023 run at startup. They back up nothing themselves, so copy `paranoid.db` first.
+- Still one server worker (KL-10).
+- Code sources need **context-link 1.5.0**. The Docker image downloads it; a local install must replace its binary.
+- `GET /api/models/{id}/diff` with no base now answers 400, not 422.
+- `paranoid config show` prints a value and its source per setting, and no longer shows the masked ends of API keys.
+
 ### Added
 
 - **Local CodeQL check** (contributors) — `scripts/codeql_check.py` runs GitHub's CodeQL default-setup suites (python, javascript-typescript, actions) with a pinned CodeQL 2.27.4 bundle and reports only the alerts a branch adds over its merge-base with `origin/main`, so a new alert is caught before the PR's "CodeQL" check fails. The repo's existing `pre-push` hook (`scripts/git-hooks/pre-push`) now runs it after the test suite, when a push publishes a new branch, or on every source-changing push with `PARANOID_CODEQL_ON=always`; `SKIP_CODEQL=1` skips just that step. `scripts/install-hooks.sh` / `.bat` now call a new `scripts/install_hooks.py`, which finds the hooks dir from a worktree too (the old scripts assumed `.git` was a directory), replaces older copies of the repo's hooks but not anyone else's without `--force`, and has `--uninstall`. See CONTRIBUTING.md
@@ -991,7 +1002,8 @@ This is a metadata-only release. The functionality is identical to v1.0.0.
 
 ---
 
-[Unreleased]: https://github.com/theAstiv/paranoid/compare/v1.6.3...HEAD
+[Unreleased]: https://github.com/theAstiv/paranoid/compare/v1.7.0-rc1...HEAD
+[1.7.0-rc1]: https://github.com/theAstiv/paranoid/compare/v1.6.3...v1.7.0-rc1
 [1.6.3]: https://github.com/theAstiv/paranoid/compare/v1.6.2...v1.6.3
 [1.6.2]: https://github.com/theAstiv/paranoid/compare/v1.6.1...v1.6.2
 [1.6.1]: https://github.com/theAstiv/paranoid/compare/v1.6.1-rc1...v1.6.1
