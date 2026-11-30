@@ -1,7 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte'
+import { tick } from 'svelte'
 import { get } from 'svelte/store'
 import Review from './Review.svelte'
+import { ANNOUNCE_DELAY_MS } from '../lib/announce.js'
 
 vi.mock('svelte-spa-router', () => ({
   link: () => ({ destroy: () => {} }),
@@ -1288,5 +1290,100 @@ describe('Review — a run in progress (BB-129)', () => {
 
     await waitFor(() => expect(notify).toHaveBeenCalledWith('error', expect.stringContaining('nope')))
     expect(getActiveRun).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Review — result count announcement (BB-102)', () => {
+  beforeEach(() => {
+    getModelThreats.mockResolvedValue([
+      threat({ id: 't1', name: 'Pending one', status: 'pending', dread_score: 9 }),
+      threat({ id: 't2', name: 'Approved one', status: 'approved', dread_score: 2 }),
+      threat({ id: 't3', name: 'Rejected one', status: 'rejected', dread_score: 5 }),
+    ])
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const region = () => screen.getByTestId('count-announcer')
+
+  /** Load with real timers (waitFor needs them), then fake the debounce. */
+  async function renderLoaded() {
+    render(Review, { props: { params: { id: 'm1' } } })
+    await waitFor(() => expect(screen.getByText('Pending one')).toBeInTheDocument())
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  }
+
+  it('is a polite status region that is in the page, empty, before anything changes', async () => {
+    await renderLoaded()
+    expect(region()).toHaveAttribute('role', 'status')
+    expect(region()).toHaveAttribute('aria-live', 'polite')
+    expect(region()).toHaveClass('sr-only')
+    expect(region()).toHaveTextContent(/^$/)
+  })
+
+  it('says nothing on the initial load', async () => {
+    // Real timers throughout: a timer the load itself started must get to fire.
+    render(Review, { props: { params: { id: 'm1' } } })
+    await waitFor(() => expect(screen.getByText('Pending one')).toBeInTheDocument())
+    await new Promise(resolve => setTimeout(resolve, ANNOUNCE_DELAY_MS + 100))
+    expect(region()).toHaveTextContent(/^$/)
+  })
+
+  it('announces the count once a status tab is chosen and the delay has passed', async () => {
+    await renderLoaded()
+    await fireEvent.click(screen.getByRole('button', { name: /^pending/ }))
+    expect(region()).toHaveTextContent(/^$/)
+
+    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS)
+    await tick()
+    expect(region()).toHaveTextContent('Showing 1 of 3 threats')
+  })
+
+  it('announces only the last of several quick changes (debounce)', async () => {
+    await renderLoaded()
+    await openFilters()
+    const [dreadMin] = screen.getAllByRole('spinbutton')
+
+    await fireEvent.input(dreadMin, { target: { value: '1' } })
+    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS - 100)
+    await fireEvent.input(dreadMin, { target: { value: '4' } })
+    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS - 100)
+    await tick()
+    expect(region()).toHaveTextContent(/^$/)
+
+    vi.advanceTimersByTime(100)
+    await tick()
+    expect(region()).toHaveTextContent('Showing 2 of 3 threats')
+  })
+
+  it('announces the same count again after another filter change', async () => {
+    await renderLoaded()
+    await fireEvent.click(screen.getByRole('button', { name: /^pending/ }))
+    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS)
+    await tick()
+    const first = region().firstChild
+
+    await fireEvent.click(screen.getByRole('button', { name: /^approved/ }))
+    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS)
+    await tick()
+    expect(region()).toHaveTextContent('Showing 1 of 3 threats')
+    // A new text node, so a screen reader reads it again.
+    expect(region().firstChild).not.toBe(first)
+  })
+
+  it('does not announce an approve, which changes the list but not the filters', async () => {
+    await renderLoaded()
+    await fireEvent.click(screen.getByRole('button', { name: /^pending/ }))
+    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS)
+    await tick()
+    const before = region().firstChild
+
+    await fireEvent.click(screen.getByText('Approve'))
+    vi.advanceTimersByTime(5000)
+    await tick()
+    expect(region()).toHaveTextContent('Showing 1 of 3 threats')
+    expect(region().firstChild).toBe(before)
   })
 })

@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Accessibility
 
 - Diagram viewports (Results, attack tree, Review Context) can be used from the keyboard (BB-105): Tab to focus one, arrow keys pan (Shift for larger steps), `+` / `=` and `-` zoom within the mouse limits, `0` resets. A focus ring and a hint appear on focus, and the viewport is named "<diagram> diagram" with the hint as its description.
+- Screen readers hear the Review result count and pipeline progress (Phase 2 D2, BB-102; WCAG 4.1.3). Each page has one hidden polite status region. On Review, changing a status tab, category, source or range says "Showing 3 of 12 threats", once the change has settled for 0.4 s, so typing in a range box isn't read per keystroke; loading the page, sorting and approving or rejecting say nothing. During a run, the progress panel announces steps, not every event: "Generate Threats started, iteration 2 of 3", "Extract Assets done", "Summarize reused from version 3", warnings and failures, the run's end (with the stop reason when it was a timeout, provider outage or satisfied gap analysis), and "The pipeline did not finish" when the stream ends without one. `info` events stay silent, the log already on screen when the page opens isn't read out, an unchanged message isn't repeated, and a burst of steps is announced once, keeping any warning in it
 
 ### Fixed
 

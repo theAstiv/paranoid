@@ -11,6 +11,8 @@
   import ExportMenu from '../components/ExportMenu.svelte'
   import ActiveRunBanner from '../components/ActiveRunBanner.svelte'
   import CheckMark from '../components/CheckMark.svelte'
+  import LiveRegion from '../components/LiveRegion.svelte'
+  import { ANNOUNCE_DELAY_MS, resultCountAnnouncement } from '../lib/announce.js'
 
   /** @type {{ params?: { id: string } }} */
   let { params = {} } = $props()
@@ -170,6 +172,37 @@
   const visibleSelected = $derived(filtered.filter(t => selectedIds.has(t.id)).map(t => t.id))
   const selectedCount = $derived(visibleSelected.length)
   const allFilteredSelected = $derived(filtered.length > 0 && visibleSelected.length === filtered.length)
+
+  // Announce the result count when the filters change (BB-102), once they
+  // settle, so typing in a range box isn't read out per keystroke. Sorting
+  // keeps the count, and an approve or reject changes the list, not the
+  // filters, so neither is announced; the initial load isn't either.
+  const filterKey = $derived(JSON.stringify([
+    filter, selectedCategories, sourceFilter, dreadMin, dreadMax, cvssMin, cvssMax, confMin, confMax,
+  ]))
+  let countMessage = $state('')
+  let countSeq = $state(0)
+  let announcedKey = null
+  let countTimer = null
+
+  $effect(() => {
+    const key = filterKey
+    const busy = loading
+    untrack(() => {
+      clearTimeout(countTimer)
+      countTimer = null
+      // While a model loads its filters are reset, not chosen.
+      if (busy) { announcedKey = key; return }
+      if (key === announcedKey) return
+      countTimer = setTimeout(() => {
+        countTimer = null
+        announcedKey = key
+        countMessage = resultCountAnnouncement(filtered.length, $threats.length)
+        countSeq += 1
+      }, ANNOUNCE_DELAY_MS)
+    })
+  })
+  $effect(() => () => clearTimeout(countTimer))
 
   // Loads on mount and again when only the hash's model ID changes (BB-88):
   // svelte-spa-router keeps this instance for #/models/A/review -> B/review.
@@ -665,3 +698,6 @@
     </div>
   {/if}
 </div>
+
+<!-- Outside the space-y-5 column: its margin would push the page 21px taller. -->
+<LiveRegion message={countMessage} seq={countSeq} testId="count-announcer" />
