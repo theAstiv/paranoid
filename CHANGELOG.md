@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A key set only in `.env` is read-only** (BB-77, D12) — the Settings page and `PATCH /api/config` treated an `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` from `.env` as replaceable, and once one was saved the database copy won over `.env` at the next startup. Now a key from `.env` is handled like one from the process environment: `PATCH` answers `400`, the startup doesn't load a saved copy over it, and the source shows as `env`. The config routes and the startup share one test (`backend.config.env_key_source`). A key that is only in memory, with no environment, `.env` or saved copy behind it, is no longer reported as `env`
+
+### Fixed
+
+- **A run no longer drops the Generate usage** — a completed run or extraction replaced the model's `usage_summary`, so the tokens of attack trees and test cases generated since the last run were lost from the Results page. The run's report now keeps those Generate steps (and their refusals, counted in the new `generate_refusal_count`) and recomputes the per-model totals and the fast-model share over both. Merging the same run twice changes nothing. The CLI saves its usage the same way
+- **Re-extract deletes the comments on the context it replaces** — comments on regenerated assets and flows were left pointing at deleted rows. Threat comments are still kept for the next run, which carries them to the matching threats (A6)
+- **Asset extraction with no components is retried once** (BB-34) — when the extractor returns only external entities, no flow endpoint can be linked to a component. The run and Re-extract now say so in an `extract_assets` `info` event and retry the extraction once, keeping the first result if the retry finds none or fails
+
 ## [1.7.0-rc1] - 2026-11-30
 
 Release candidate for 1.7.0, "one model, iterated well": a run's state lives in the database, every run saves a version you can browse and diff, a re-run keeps your review decisions, code context comes from `context-link extract`, and the wizard checks your inputs against each other. A pre-release, so `pip install paranoid-cli` still installs 1.6.3; use `pip install --pre paranoid-cli` or `paranoid-cli==1.7.0rc1` to try it, and `theAstiv/paranoid/action@v1.7.0-rc1` for the GitHub Action (`@v1` stays on 1.6.3).

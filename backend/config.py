@@ -1,9 +1,12 @@
 """Application configuration using pydantic-settings."""
 
 import json
+import os
 import sys
+from pathlib import Path
 from typing import Annotated, Literal
 
+from dotenv import dotenv_values
 from pydantic import Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
@@ -354,3 +357,27 @@ API_KEY_FIELDS: dict[str, tuple[str, str]] = {
     "anthropic": ("ANTHROPIC_API_KEY", "anthropic_api_key"),
     "openai": ("OPENAI_API_KEY", "openai_api_key"),
 }
+
+# The file Settings() reads, relative to the current directory. A module
+# global so tests can point it at a temp file.
+ENV_FILE: str = Settings.model_config["env_file"]
+
+
+def env_key_source(env_name: str) -> Literal["env", ".env"] | None:
+    """Whether the environment sets an API key: the process env, `.env`, or neither.
+
+    A key from either is read-only (D12, BB-77): the API can't replace it and
+    a DB copy never overrides it. The config routes and the startup hydration
+    in backend.main all call this, so they can't disagree about a key's source.
+    A blank value counts as unset, as it does for Settings.
+    """
+    if os.environ.get(env_name, "").strip():
+        return "env"
+    if not Path(ENV_FILE).is_file():
+        return None
+    values = dotenv_values(ENV_FILE, encoding=Settings.model_config["env_file_encoding"])
+    # pydantic-settings matches .env names case-insensitively.
+    for name, value in values.items():
+        if name.upper() == env_name.upper() and (value or "").strip():
+            return ".env"
+    return None

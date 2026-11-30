@@ -294,9 +294,13 @@ async def _record_enrichment_usage(model_id: str, runner: PipelineRunner) -> Non
 
     def merge(current: dict | None) -> dict:
         if current is not None:
-            return merge_extra_usage(current, steps, refusals, fast_disabled)
+            merged = merge_extra_usage(current, steps, refusals, fast_disabled)
+            # Kept apart so the next run's merge keeps these refusals (E3).
+            merged["generate_refusal_count"] = current.get("generate_refusal_count", 0) + refusals
+            return merged
         fresh = build_run_usage(steps)
         fresh.refusal_count = refusals
+        fresh.generate_refusal_count = refusals
         fresh.fast_routing_disabled = fast_disabled
         return fresh.model_dump()
 

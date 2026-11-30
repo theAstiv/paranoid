@@ -94,6 +94,10 @@ class RunUsage(BaseModel):
     # content filter declined to answer) — reported separately from other
     # provider failures since retrying the same prompt won't help.
     refusal_count: int = 0
+    # The part of refusal_count from web attack-tree / test-case Generate
+    # calls (BB-78), so a later run's merge (merge_run_usage) can keep them
+    # while it replaces the previous run's own refusals.
+    generate_refusal_count: int = 0
     # The main provider's `output_config.effort` level actually in effect —
     # None when never configured, not applicable to this provider, or
     # dropped after the model rejected it (see LLMProvider.effort).

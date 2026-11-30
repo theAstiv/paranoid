@@ -16,8 +16,8 @@ docker compose up --build
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ANTHROPIC_API_KEY` | — | Anthropic (Claude) API key |
-| `OPENAI_API_KEY` | — | OpenAI API key |
+| `ANTHROPIC_API_KEY` | — | Anthropic (Claude) API key. Set in the environment or in `.env`, it is read-only in the Settings page and beats a key saved there |
+| `OPENAI_API_KEY` | — | OpenAI API key. Same rule as `ANTHROPIC_API_KEY` |
 | `OLLAMA_BASE_URL` | `http://host.docker.internal:11434` | Ollama server URL |
 | `AWS_REGION` | — | AWS region for the Bedrock provider; empty lets boto3 resolve it via env/profile/instance metadata |
 | `AWS_PROFILE` | — | AWS named profile for Bedrock; empty uses boto3's default credential chain |

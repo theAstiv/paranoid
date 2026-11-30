@@ -1248,6 +1248,8 @@ async def clear_model_data(
     """Delete all pipeline-generated data for a model (threats, assets, flows, trust boundaries).
 
     Called before each pipeline run so that re-running a model starts from a clean slate.
+    The comments on the deleted assets and flows go with them; threat comments
+    are left for the next run's COMPLETE to carry or delete (A6).
 
     Args:
         model_id: The model whose data to clear.
@@ -1269,6 +1271,21 @@ async def clear_model_data(
     # the ones already shown on the Results page. See
     # replace_model_diagrams(), called only when new diagrams are actually
     # uploaded.
+    # Comments on the asset and flow rows the deletes below remove (every row,
+    # or only user_edited = 0), as the single-row deletes do (E3). Boundaries
+    # take no comments. Threat comments stay: the next run's COMPLETE moves
+    # the matched ones and deletes the rest (A6).
+    preserve = int(preserve_user_edits)
+    await conn.execute(
+        "DELETE FROM comments WHERE entity_type = 'asset' AND entity_id IN "
+        "(SELECT id FROM assets WHERE model_id = ? AND (? = 0 OR user_edited = 0))",
+        (model_id, preserve),
+    )
+    await conn.execute(
+        "DELETE FROM comments WHERE entity_type = 'flow' AND entity_id IN "
+        "(SELECT id FROM flows WHERE model_id = ? AND (? = 0 OR user_edited = 0))",
+        (model_id, preserve),
+    )
     if preserve_user_edits:
         await conn.execute("DELETE FROM assets WHERE model_id = ? AND user_edited = 0", (model_id,))
         await conn.execute("DELETE FROM flows WHERE model_id = ? AND user_edited = 0", (model_id,))

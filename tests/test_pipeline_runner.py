@@ -431,6 +431,109 @@ async def test_seeded_extraction_events_are_marked_seeded():
     assert all(e.data["seeded"] is True for e in extraction)
 
 
+# ---------------------------------------------------------------------------
+# BB-34: extraction with no component assets is retried once
+# ---------------------------------------------------------------------------
+
+
+def _assets(*items: tuple[AssetType, str]) -> AssetsList:
+    return AssetsList(assets=[Asset(type=t, name=n, description="") for t, n in items])
+
+
+_ENTITIES_ONLY = _assets((AssetType.ENTITY, "User"), (AssetType.ENTITY, "Payment Gateway"))
+_WITH_COMPONENT = _assets((AssetType.ENTITY, "User"), (AssetType.ASSET, "Orders DB"))
+
+
+class _SequencedAssetsProvider(MockProvider):
+    """Answers each AssetsList call with the next queued result (an exception is raised)."""
+
+    def __init__(self, answers: list):
+        super().__init__()
+        self._answers = list(answers)
+        self.asset_calls = 0
+
+    async def generate_structured(self, prompt, response_model, *args, **kwargs):
+        if response_model is AssetsList:
+            self.asset_calls += 1
+            self.calls.append({"response_model": AssetsList})
+            answer = self._answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return await super().generate_structured(prompt, response_model, *args, **kwargs)
+
+
+async def _extract_events(provider: MockProvider) -> list[PipelineEvent]:
+    runner = PipelineRunner(provider=provider, config=PipelineConfig(), model_id="bb34")
+    return [
+        e
+        async for e in runner.run(
+            description="A shop", framework=Framework.STRIDE, stop_after="extraction"
+        )
+    ]
+
+
+def _asset_names(events: list[PipelineEvent]) -> list[str]:
+    done = [e for e in events if e.step == PipelineStep.EXTRACT_ASSETS and e.status == "completed"]
+    assert len(done) == 1
+    return [a.name for a in done[0].data["assets"].assets]
+
+
+def _warnings(events: list[PipelineEvent]) -> list[PipelineEvent]:
+    return [
+        e
+        for e in events
+        if e.status == "info" and (e.data or {}).get("warning") == "no_component_assets"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_extraction_with_no_components_is_retried_once_and_uses_the_retry():
+    provider = _SequencedAssetsProvider([_ENTITIES_ONLY, _WITH_COMPONENT])
+
+    events = await _extract_events(provider)
+
+    assert provider.asset_calls == 2
+    assert [e.data["retry"] for e in _warnings(events)] == [True]
+    assert _asset_names(events) == ["User", "Orders DB"]
+    assert events[-1].status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_extraction_retry_with_no_components_again_does_not_loop():
+    provider = _SequencedAssetsProvider([_ENTITIES_ONLY, _assets(), _WITH_COMPONENT])
+
+    events = await _extract_events(provider)
+
+    assert provider.asset_calls == 2
+    assert [e.data["retry"] for e in _warnings(events)] == [True, False]
+    assert _asset_names(events) == ["User", "Payment Gateway"]
+    assert events[-1].status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_extraction_retry_keeps_the_first_result():
+    provider = _SequencedAssetsProvider(
+        [_ENTITIES_ONLY, ProviderError(provider="mock", message="down")]
+    )
+
+    events = await _extract_events(provider)
+
+    assert provider.asset_calls == 2
+    assert _asset_names(events) == ["User", "Payment Gateway"]
+    assert events[-1].status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_extraction_with_a_component_is_not_retried():
+    provider = _SequencedAssetsProvider([_WITH_COMPONENT, _ENTITIES_ONLY])
+
+    events = await _extract_events(provider)
+
+    assert provider.asset_calls == 1
+    assert _warnings(events) == []
+
+
 @pytest.mark.asyncio
 async def test_runner_provider_error_mid_iterations_preserves_completed_threats():
     """ProviderError on iteration 2 preserves threats from completed iteration 1."""

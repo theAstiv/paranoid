@@ -47,7 +47,7 @@ Create a new threat model record (without running the pipeline). Returns `403` w
 
 ### `GET /api/models/{id}`
 
-Get a threat model with its threats, assets, flows, and trust boundaries. `active_run` is `{kind, started_at}` while a run (`kind: "run"`) or extraction (`"extract"`) is in progress, else `null`; `last_run_failure` says why a failed model's last run failed.
+Get a threat model with its threats, assets, flows, and trust boundaries. `usage` is the last run's token report (`RunUsage`) plus every attack-tree and test-case Generate call made on the model: a run replaces the previous run's steps but keeps the Generate steps, and recomputes `by_model`, `total_tokens` and the fast-model share over both. `refusal_count` includes the Generate refusals, which are also in `generate_refusal_count`. `active_run` is `{kind, started_at}` while a run (`kind: "run"`) or extraction (`"extract"`) is in progress, else `null`; `last_run_failure` says why a failed model's last run failed.
 
 ### `GET /api/models/{id}/active-run`
 
@@ -69,7 +69,7 @@ Delete a threat model and all its data. Owner or admin only.
 
 Run (or re-run) the pipeline. Returns an SSE stream of `PipelineEvent` objects.
 
-When the model already has assets and the request uploads no diagrams and names no code source, the run reuses the stored assets, flows and trust boundaries instead of extracting them again (the `extract_assets` / `extract_flows` events carry `"seeded": true`), and only the previous threats are replaced. Without a `dependency_manifest`, it reuses the model's stored dependency scans and says so in an `analyze_dependencies` `info` event. Otherwise it extracts again, keeping context rows the user added or edited.
+When the model already has assets and the request uploads no diagrams and names no code source, the run reuses the stored assets, flows and trust boundaries instead of extracting them again (the `extract_assets` / `extract_flows` events carry `"seeded": true`), and only the previous threats are replaced. Without a `dependency_manifest`, it reuses the model's stored dependency scans and says so in an `analyze_dependencies` `info` event. Otherwise it extracts again, keeping context rows the user added or edited. When the asset extraction returns no components (only external entities, or nothing), the run (and `/extract`) retries it once, announced by an `extract_assets` `info` event with `data: {"warning": "no_component_assets", "retry": true}`; if the retry finds none either, or fails, the first result is kept and a second event says so (`"retry": false`).
 
 **Body (multipart/form-data):**
 
@@ -113,7 +113,7 @@ Get extracted context (assets, flows, trust boundaries) for editing before or af
 
 ### `POST /api/models/{id}/extract`
 
-Re-run only the extraction steps (summarize, extract_assets, extract_flows) without regenerating threats. Reuses the model's stored diagrams. It doesn't run dependency analysis and keeps the stored dependency scans for the next run. Context rows the user added or edited are kept; the rest, and all threats, are replaced only once the new extraction has produced its flows. Returns an SSE stream, same as `/run`, and like `/run` it is a background task the stream only follows: closing the stream doesn't stop it, and `GET /api/models/{id}/run/events` follows it from its start. `409` if the model already has a run or an extraction in progress. Rate-limited to 20 requests per minute per client IP (shared with `/analyze` below and the attack-tree / test-case generators); over the limit returns `429` with `Retry-After`.
+Re-run only the extraction steps (summarize, extract_assets, extract_flows) without regenerating threats. Reuses the model's stored diagrams. It doesn't run dependency analysis and keeps the stored dependency scans for the next run. Context rows the user added or edited are kept; the rest, and all threats, are replaced only once the new extraction has produced its flows. Comments on the replaced assets and flows are deleted with them. Threat comments are kept for the next run, which moves them to the matching new threats (see *Carried review decisions* above). Returns an SSE stream, same as `/run`, and like `/run` it is a background task the stream only follows: closing the stream doesn't stop it, and `GET /api/models/{id}/run/events` follows it from its start. `409` if the model already has a run or an extraction in progress. Rate-limited to 20 requests per minute per client IP (shared with `/analyze` below and the attack-tree / test-case generators); over the limit returns `429` with `Retry-After`.
 
 ### `POST /api/models/{id}/analyze`
 
@@ -259,6 +259,8 @@ Update runtime configuration. If `CONFIG_SECRET` is set, requires `X-Config-Secr
   "default_iterations": 5
 }
 ```
+
+`anthropic_api_key` / `openai_api_key`: a string saves the key (encrypted) in the database, `null` deletes it. A key the environment sets, either as a process environment variable or in the `.env` file the server read, is read-only: changing or clearing it answers `400` and the database copy is never used. `GET` reports such a key's `*_api_key_source` as `env`, and a saved one as `db`.
 
 Rejected with `422`, with nothing applied: a blank `model`; an `ollama_base_url` that changes the current value and isn't an `http://`/`https://` URL with a host (re-sending the current value is always accepted); an `aws_region` that isn't a region name like `us-east-1` (blank is allowed and leaves the region to boto3).
 

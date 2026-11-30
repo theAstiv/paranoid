@@ -99,6 +99,7 @@ from backend.pipeline import live_runs
 from backend.pipeline.confidence import score_threat_confidence
 from backend.pipeline.pre_flight import analyze_description_gaps
 from backend.pipeline.runner import PipelineEvent, PipelineStep, run_pipeline_for_model
+from backend.providers.usage import merge_run_usage
 from backend.routes._helpers import (
     build_fast_provider,
     build_provider_from_record,
@@ -1035,7 +1036,10 @@ async def _persist_pipeline_event(
         usage = event.data.get("usage")
         if usage is not None:
             try:
-                await crud.update_threat_model(model_id, usage_summary=json.dumps(usage))
+                # Merged, not replaced: Generate usage added since the last run stays (E3).
+                await crud.update_usage_summary(
+                    model_id, lambda current: merge_run_usage(current, usage)
+                )
             except Exception:
                 logger.warning(
                     "Failed to persist usage_summary for model %s",
