@@ -49,6 +49,11 @@
     "This diagram's source was rejected during safety cleaning, so it isn't shown."
   const MIN_SCALE = 0.25
   const MAX_SCALE = 4
+  const ZOOM_STEP = 1.1
+  const PAN_STEP = 40
+  const PAN_STEP_LARGE = 160
+  const hintId = `diagram-hint-${Math.random().toString(36).slice(2)}`
+  let focused = false
 
   $: isMermaid = kind === 'mermaid'
   // Keyed on the content itself, not its length — two different sources of
@@ -165,7 +170,47 @@
     if (!(event.ctrlKey || event.metaKey)) return // let the page scroll normally
     event.preventDefault()
     const delta = event.deltaY < 0 ? 1.1 : 1 / 1.1
-    scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * delta))
+    zoomBy(delta)
+  }
+
+  function zoomBy(factor) {
+    scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * factor))
+  }
+
+  // Keyboard equivalent of drag-pan and the zoom buttons (WCAG 2.1.1). The handler is
+  // on the focused viewport, so it only sees keys while the viewport has focus. Only
+  // handled keys are prevented, so Tab and browser shortcuts (Ctrl+0, Ctrl+-) pass.
+  function onKeyDown(event) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return
+    const step = event.shiftKey ? PAN_STEP_LARGE : PAN_STEP
+    // Content moves opposite to the arrow, like scrolling: ArrowRight shows what is to the right.
+    switch (event.key) {
+      case 'ArrowLeft':
+        translateX += step
+        break
+      case 'ArrowRight':
+        translateX -= step
+        break
+      case 'ArrowUp':
+        translateY += step
+        break
+      case 'ArrowDown':
+        translateY -= step
+        break
+      case '+':
+      case '=':
+        zoomBy(ZOOM_STEP)
+        break
+      case '-':
+        zoomBy(1 / ZOOM_STEP)
+        break
+      case '0':
+        resetView()
+        break
+      default:
+        return
+    }
+    event.preventDefault()
   }
 
   function onPointerDown(event) {
@@ -205,10 +250,10 @@
 
 <div class="space-y-2">
   <div class="flex items-center justify-end gap-2">
-    <button type="button" class="btn-ghost text-xs px-2 py-1" aria-label="Zoom out" on:click={() => (scale = Math.max(MIN_SCALE, scale / 1.1))}>−</button>
+    <button type="button" class="btn-ghost text-xs px-2 py-1" aria-label="Zoom out" on:click={() => zoomBy(1 / ZOOM_STEP)}>−</button>
     <button type="button" class="btn-ghost text-xs px-2 py-1" on:click={resetView}>Reset</button>
     <button type="button" class="btn-ghost text-xs px-2 py-1" aria-label="Fit to view" on:click={fitToView}>Fit</button>
-    <button type="button" class="btn-ghost text-xs px-2 py-1" aria-label="Zoom in" on:click={() => (scale = Math.min(MAX_SCALE, scale * 1.1))}>+</button>
+    <button type="button" class="btn-ghost text-xs px-2 py-1" aria-label="Zoom in" on:click={() => zoomBy(ZOOM_STEP)}>+</button>
     {#if isMermaid}
       <button type="button" class="btn-ghost text-xs px-2 py-1" on:click={exportSvg} disabled={!!renderError}>
         Export SVG
@@ -216,11 +261,21 @@
     {/if}
   </div>
 
+  <!-- role="application" because the widget handles its own arrow/+/-/0 keys (screen
+       readers pass them through instead of using browse mode); Svelte does not count
+       it as interactive, hence the ignores. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div
     bind:this={viewport}
     role="application"
-    aria-label="{name} diagram viewport — hold Ctrl or Cmd and scroll to zoom, drag to pan"
-    class="relative overflow-hidden rounded-panel border border-c-border bg-c-well h-[480px] cursor-grab"
+    tabindex="0"
+    aria-label="{name} diagram"
+    aria-describedby={hintId}
+    class="relative overflow-hidden rounded-panel border border-c-border bg-c-well h-[480px] cursor-grab
+           focus:outline-none focus-visible:ring-2 focus-visible:ring-c-accent"
+    on:keydown={onKeyDown}
+    on:focus={() => (focused = true)}
+    on:blur={() => (focused = false)}
     on:wheel={onWheel}
     on:pointerdown={onPointerDown}
     on:pointermove={onPointerMove}
@@ -237,6 +292,15 @@
         <img src={`data:${mediaType};base64,${content}`} alt={name} draggable="false" on:load={fitToView} />
       {/if}
     </div>
+    <!-- Always in the DOM for aria-describedby; only drawn while the viewport has focus. -->
+    <p
+      id={hintId}
+      class={focused
+        ? 'absolute bottom-2 left-2 right-2 rounded-panel border border-c-border bg-c-panel/90 px-2 py-1 text-xs text-c-text2 pointer-events-none'
+        : 'sr-only'}
+    >
+      Arrow keys pan (Shift for larger steps), + and − zoom, 0 resets. Ctrl or Cmd with scroll also zooms.
+    </p>
   </div>
 
   {#if renderError}

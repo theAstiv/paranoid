@@ -130,12 +130,12 @@ Key tables (all have `id TEXT PRIMARY KEY`, `created_at`, `updated_at`):
 
 | Table | Description |
 |-------|-------------|
-| `threat_models` | Pipeline runs, framework, provider, status, iteration count |
+| `threat_models` | Pipeline runs, framework, provider, status, iteration count, and the hash of the inputs the context was extracted from (`context_input_hash`, for the stale-context warning) |
 | `threats` | Individual threats with DREAD scores, category, status |
 | `assets` | Extracted components and data stores |
 | `data_flows` | Extracted data flows |
 | `trust_boundaries` | Extracted trust boundary definitions |
-| `pipeline_runs` | Audit log per step (model used, token usage, duration, hash) |
+| `pipeline_runs` | Audit log per step (model used, token usage, duration, input hash, and the step's full cache key; the key a Re-run compares is the copy saved in the version's snapshot) |
 | `model_diagrams` | 0–5 architecture diagrams per model (image or Mermaid source), ordered by `position` |
 | `dependency_scans` | One row per analyzed package: capability categories, evidence, drift/delta results |
 | `threat_model_versions` | One read-only JSON snapshot per completed run, extraction or CLI run (see Model versions) |

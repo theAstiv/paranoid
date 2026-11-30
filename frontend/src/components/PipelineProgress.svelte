@@ -29,15 +29,20 @@
     failed: '✗',
     info: 'ℹ',
     warning: '⚠',
+    reused: '↺', // a Re-run reused the previous version's output (A7)
   }
 
   const STATUS_COLOR = {
     started:   'text-c-blue',
     completed: 'text-c-green',
+    reused:    'text-c-green',
     failed:    'text-c-critical',
     info:      'text-c-faint',
     warning:   'text-c-high',
   }
+
+  // A reused step is done too.
+  const DONE = new Set(['completed', 'reused'])
 
   $: progress = computeProgress(events, totalIterations)
   $: cumulativeThreats = getCumulativeThreats(events)
@@ -65,7 +70,7 @@
 
     if (evts.some(e => e.step === 'extract_flows' && e.status === 'completed')) return 40
     if (evts.some(e => e.step === 'extract_assets' && e.status === 'completed')) return 25
-    if (evts.some(e => (e.step === 'summarize' || e.step === 'summarize_code') && e.status === 'completed')) return 10
+    if (evts.some(e => (e.step === 'summarize' || e.step === 'summarize_code') && DONE.has(e.status))) return 10
 
     return 5
   }
@@ -168,7 +173,7 @@
               {/if}
               <p class="text-c-faint text-xs mt-0.5 leading-snug">{evt.message}</p>
             </div>
-            {#if evt.step === 'summarize_code' && evt.status === 'completed' && evt.data?.code_summary}
+            {#if evt.step === 'summarize_code' && DONE.has(evt.status) && evt.data?.code_summary}
               <button
                 type="button"
                 on:click={() => codeDetailOpen = !codeDetailOpen}
@@ -181,7 +186,7 @@
               </button>
             {/if}
           </div>
-          {#if codeDetailOpen && evt.step === 'summarize_code' && evt.status === 'completed' && evt.data?.code_summary}
+          {#if codeDetailOpen && evt.step === 'summarize_code' && DONE.has(evt.status) && evt.data?.code_summary}
             {@const cs = evt.data.code_summary}
             <div class="mx-4 mb-2 px-3 py-2.5 bg-c-panel border border-c-border rounded-panel space-y-2 text-xs">
               {#if cs.tech_stack?.length}

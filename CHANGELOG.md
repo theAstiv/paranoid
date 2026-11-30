@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Upgrading:** migration 0024 adds `pipeline_runs.cache_key` and `threat_models.context_input_hash` (both NULL for existing rows).
+
+### Added
+
+- **Incremental re-runs** (Phase 2 A7, D7) — every LLM step's `pipeline_runs` row gets a full cache key: its inputs plus the prompt-module version (a digest of the prompt and node source), provider, model, effort, temperature and diagram hashes; the existing `input_hash` is unchanged. Each version's snapshot keeps the system summary and the keys behind it and the code summary. A Re-run reuses the latest version's summary and code summary when the key still matches and emits `status: "reused"` with `data.from_version` (the progress log shows "↺ … reused from vN"); any change to the inputs, model, temperature, prompts or diagrams recomputes them
+- **Stale-context warning** (Phase 2 A7) — the model records what its context was extracted from (description, assumptions, stored diagrams, and the code source with its indexed commit) whenever a run extracts it or it is Re-extracted. When those inputs have changed, `GET /api/models/{id}` returns `context_stale: true`, Results' Re-run asks "Re-extract the context first?" (Edit Context → Re-extract / Re-run anyway / Cancel), and a Re-run on the stored context carries a `stale_context` warning event. Models extracted before the upgrade never warn
+
+### Changed
+
+- **Re-extract reads the stored assumptions** — `POST /api/models/{id}/extract` passed no assumptions to the extraction steps, unlike the first run; it now passes the model's stored ones, so the context it produces matches what a Re-run compares against
+
+### Accessibility
+
+- Diagram viewports (Results, attack tree, Review Context) can be used from the keyboard (BB-105): Tab to focus one, arrow keys pan (Shift for larger steps), `+` / `=` and `-` zoom within the mouse limits, `0` resets. A focus ring and a hint appear on focus, and the viewport is named "<diagram> diagram" with the hint as its description.
+
 ### Fixed
 
 - **Keyboard focus after an action** (Phase 2 D1, BB-99). On Review, Approve, Reject and Mark mitigated no longer drop focus to the page: it goes to the card's status chip when the card stays in the list, or, when the status tab filters the card out, to the first action of the card that took its place (else the one above, else the "No … threats" line). After Post, focus returns to the comment box. After an export downloads, it returns to the Export button, unless you moved it in the meantime. The wizard already focused each step's heading (C2)
