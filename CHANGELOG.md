@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Accessibility
+
+- Diagram viewports (Results, attack tree, Review Context) can be used from the keyboard (BB-105): Tab to focus one, arrow keys pan (Shift for larger steps), `+` / `=` and `-` zoom within the mouse limits, `0` resets. A focus ring and a hint appear on focus, and the viewport is named "<diagram> diagram" with the hint as its description.
+
 ## [1.7.0-rc1] - 2026-11-30
 
 Release candidate for 1.7.0, "one model, iterated well": a run's state lives in the database, every run saves a version you can browse and diff, a re-run keeps your review decisions, code context comes from `context-link extract`, and the wizard checks your inputs against each other. A pre-release, so `pip install paranoid-cli` still installs 1.6.3; use `pip install --pre paranoid-cli` or `paranoid-cli==1.7.0rc1` to try it, and `theAstiv/paranoid/action@v1.7.0-rc1` for the GitHub Action (`@v1` stays on 1.6.3).
