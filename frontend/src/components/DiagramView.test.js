@@ -276,6 +276,113 @@ describe('DiagramView — wheel gating', () => {
   })
 })
 
+// BB-105: keyboard pan, zoom and reset (WCAG 2.1.1).
+describe('DiagramView — keyboard', () => {
+  function setup() {
+    const { container } = render(DiagramView, {
+      props: { kind: 'png', content: 'aGVsbG8=', mediaType: 'image/png', name: 'arch' },
+    })
+    const viewport = container.querySelector('[role="application"]')
+    const readTransform = () => {
+      const m = container.querySelector('.absolute').style.transform.match(
+        /translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\(([\d.]+)\)/,
+      )
+      return { x: Number(m[1]), y: Number(m[2]), scale: Number(m[3]) }
+    }
+    return { viewport, readTransform }
+  }
+
+  it('is focusable, labelled, and described by the visible instructions', () => {
+    const { viewport } = setup()
+    expect(viewport.getAttribute('tabindex')).toBe('0')
+    expect(viewport.getAttribute('aria-label')).toBe('arch diagram')
+    const hint = document.getElementById(viewport.getAttribute('aria-describedby'))
+    expect(hint).not.toBeNull()
+    expect(hint.textContent).toMatch(/Arrow keys pan/)
+    expect(hint.textContent).toMatch(/0 resets/)
+  })
+
+  it('shows the instructions only while the viewport has focus', async () => {
+    const { viewport } = setup()
+    const hint = document.getElementById(viewport.getAttribute('aria-describedby'))
+    expect(hint.classList.contains('sr-only')).toBe(true)
+    await fireEvent.focus(viewport)
+    expect(hint.classList.contains('sr-only')).toBe(false)
+    await fireEvent.blur(viewport)
+    expect(hint.classList.contains('sr-only')).toBe(true)
+  })
+
+  it('pans with the arrow keys, moving the view the way the arrow points', async () => {
+    const { viewport, readTransform } = setup()
+    await fireEvent.keyDown(viewport, { key: 'ArrowRight' })
+    expect(readTransform()).toMatchObject({ x: -40, y: 0 })
+    await fireEvent.keyDown(viewport, { key: 'ArrowLeft' })
+    expect(readTransform()).toMatchObject({ x: 0, y: 0 })
+    await fireEvent.keyDown(viewport, { key: 'ArrowDown' })
+    expect(readTransform()).toMatchObject({ x: 0, y: -40 })
+    await fireEvent.keyDown(viewport, { key: 'ArrowUp' })
+    expect(readTransform()).toMatchObject({ x: 0, y: 0 })
+  })
+
+  it('pans four times as far with Shift', async () => {
+    const { viewport, readTransform } = setup()
+    await fireEvent.keyDown(viewport, { key: 'ArrowRight', shiftKey: true })
+    expect(readTransform().x).toBe(-160)
+  })
+
+  it('zooms with + and =, and out with -', async () => {
+    const { viewport, readTransform } = setup()
+    await fireEvent.keyDown(viewport, { key: '+' })
+    expect(readTransform().scale).toBeCloseTo(1.1)
+    await fireEvent.keyDown(viewport, { key: '=' })
+    expect(readTransform().scale).toBeCloseTo(1.21)
+    await fireEvent.keyDown(viewport, { key: '-' })
+    expect(readTransform().scale).toBeCloseTo(1.1)
+  })
+
+  it('stops zooming at the same limits as the mouse (0.25 to 4)', async () => {
+    const { viewport, readTransform } = setup()
+    for (let i = 0; i < 40; i++) await fireEvent.keyDown(viewport, { key: '+' })
+    expect(readTransform().scale).toBe(4)
+    for (let i = 0; i < 40; i++) await fireEvent.keyDown(viewport, { key: '-' })
+    expect(readTransform().scale).toBe(0.25)
+  })
+
+  it('resets pan and zoom with 0', async () => {
+    const { viewport, readTransform } = setup()
+    await fireEvent.keyDown(viewport, { key: 'ArrowRight' })
+    await fireEvent.keyDown(viewport, { key: '+' })
+    await fireEvent.keyDown(viewport, { key: '0' })
+    expect(readTransform()).toEqual({ x: 0, y: 0, scale: 1 })
+  })
+
+  it('prevents default only for the keys it handles, and never for Tab', async () => {
+    const { viewport } = setup()
+    // fireEvent returns false when the event was default-prevented.
+    expect(await fireEvent.keyDown(viewport, { key: 'ArrowDown' })).toBe(false)
+    expect(await fireEvent.keyDown(viewport, { key: '+' })).toBe(false)
+    expect(await fireEvent.keyDown(viewport, { key: '0' })).toBe(false)
+    expect(await fireEvent.keyDown(viewport, { key: 'Tab' })).toBe(true)
+    expect(await fireEvent.keyDown(viewport, { key: 'Tab', shiftKey: true })).toBe(true)
+    expect(await fireEvent.keyDown(viewport, { key: 'a' })).toBe(true)
+  })
+
+  it('leaves browser shortcuts such as Ctrl+0 and Ctrl+- alone', async () => {
+    const { viewport, readTransform } = setup()
+    await fireEvent.keyDown(viewport, { key: '+' })
+    expect(await fireEvent.keyDown(viewport, { key: '0', ctrlKey: true })).toBe(true)
+    expect(await fireEvent.keyDown(viewport, { key: '-', metaKey: true })).toBe(true)
+    expect(readTransform().scale).toBeCloseTo(1.1)
+  })
+
+  it('ignores keys pressed elsewhere on the page', async () => {
+    const { readTransform } = setup()
+    await fireEvent.keyDown(document.body, { key: 'ArrowRight' })
+    await fireEvent.keyDown(screen.getByRole('button', { name: 'Fit to view' }), { key: '+' })
+    expect(readTransform()).toEqual({ x: 0, y: 0, scale: 1 })
+  })
+})
+
 describe('DiagramView — image', () => {
   it('renders a base64 png as an <img>', () => {
     const { container } = render(DiagramView, {
