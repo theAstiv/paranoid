@@ -147,7 +147,7 @@
   }
 
   $: stoppedReason = $pipelineEvents.find(e => e.step === 'complete')?.data?.stopped_reason ?? ''
-  $: codeAnalysis = viewingPast ? (snap?.code_summary ?? null) : $pipelineEvents.find(e => e.step === 'summarize_code' && e.status === 'completed')?.data?.code_summary ?? model?.code_summary ?? null
+  $: codeAnalysis = viewingPast ? (snap?.code_summary ?? null) : $pipelineEvents.find(e => e.step === 'summarize_code' && (e.status === 'completed' || e.status === 'reused'))?.data?.code_summary ?? model?.code_summary ?? null
   // RunUsage from the COMPLETE event's data.usage (backend/models/usage.py) — tokens
   // by model and the fast-model share, no price fields (decided 2026-10-01). Falls
   // back to the persisted `usage` field (threat_models.usage_summary) since
@@ -555,6 +555,29 @@
     }
   }
 
+  // A7: the Re-run reuses the stored context. When the description, assumptions,
+  // diagrams or code changed since it was extracted, ask first.
+  let staleDialogOpen = false
+
+  function onRerunClick() {
+    if (model?.context_stale) { staleDialogOpen = true; return }
+    rerun()
+  }
+
+  function rerunAnyway() {
+    staleDialogOpen = false
+    rerun()
+  }
+
+  function onStaleDialogKeydown(event) {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); staleDialogOpen = false }
+  }
+
+  /** The dialog only exists after Re-run is clicked, so focusing its first action is expected. */
+  function focusFirstAction(node) {
+    node.querySelector('a, button')?.focus()
+  }
+
   function rerun() {
     const cfg = get(config)
     const provider = model?.provider ?? cfg?.default_provider
@@ -673,7 +696,7 @@
           </a>
         {/if}
         {#if canEdit && (model.status === 'completed' || model.status === 'failed')}
-          <button type="button" on:click={rerun} disabled={$pipelineRunning}
+          <button type="button" on:click={onRerunClick} disabled={$pipelineRunning}
             title="Re-run threats on the current context and dependency analysis (Edit Context → Re-extract regenerates the context)"
             class="btn-ghost text-xs px-3 py-1.5 disabled:opacity-50">
             Re-run
@@ -731,6 +754,27 @@
         <div>
           <p class="text-sm font-medium text-c-blue">Pipeline is running on the server</p>
           <p class="text-xs text-c-muted mt-0.5">Couldn't follow its live progress. Polling for completion every 3s…</p>
+        </div>
+      </div>
+    {/if}
+
+    <!-- A7: the context Re-run would reuse is out of date -->
+    {#if staleDialogOpen && editable && !$pipelineRunning}
+      <div role="alertdialog" aria-modal="false" aria-labelledby="stale-context-title" aria-describedby="stale-context-body"
+        tabindex="-1" on:keydown={onStaleDialogKeydown} use:focusFirstAction
+        class="card px-5 py-4 border-c-high/30 bg-c-high/5">
+        <p id="stale-context-title" class="text-sm font-medium text-c-high flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5 flex-shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5l7 12.5H3L10 3.5z"/><path d="M10 8.5v3.5"/><path d="M10 14.5v.01"/></svg>
+          Re-extract the context first?
+        </p>
+        <p id="stale-context-body" class="text-xs text-c-muted mt-1">
+          The description, diagrams or code changed since the context was extracted. A Re-run reuses the
+          stored context; Re-extract regenerates it from the current inputs (your edits to it are kept).
+        </p>
+        <div class="flex flex-wrap gap-2 mt-3">
+          <a href="/models/{params.id}/context" use:link class="btn-primary text-xs px-3 py-1.5">Edit Context → Re-extract</a>
+          <button type="button" on:click={rerunAnyway} class="btn-ghost text-xs px-3 py-1.5">Re-run anyway</button>
+          <button type="button" on:click={() => (staleDialogOpen = false)} class="btn-ghost text-xs px-3 py-1.5">Cancel</button>
         </div>
       </div>
     {/if}

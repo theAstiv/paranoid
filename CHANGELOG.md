@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Upgrading:** migration 0024 adds `pipeline_runs.cache_key` and `threat_models.context_input_hash` (both NULL for existing rows).
+
+### Added
+
+- **Incremental re-runs** (Phase 2 A7, D7) — every LLM step's `pipeline_runs` row gets a full cache key: its inputs plus the prompt-module version (a digest of the prompt and node source), provider, model, effort, temperature and diagram hashes; the existing `input_hash` is unchanged. Each version's snapshot keeps the system summary and the keys behind it and the code summary. A Re-run reuses the latest version's summary and code summary when the key still matches and emits `status: "reused"` with `data.from_version` (the progress log shows "↺ … reused from vN"); any change to the inputs, model, temperature, prompts or diagrams recomputes them
+- **Stale-context warning** (Phase 2 A7) — the model records what its context was extracted from (description, assumptions, stored diagrams, and the code source with its indexed commit) whenever a run extracts it or it is Re-extracted. When those inputs have changed, `GET /api/models/{id}` returns `context_stale: true`, Results' Re-run asks "Re-extract the context first?" (Edit Context → Re-extract / Re-run anyway / Cancel), and a Re-run on the stored context carries a `stale_context` warning event. Models extracted before the upgrade never warn
+
+### Changed
+
+- **Re-extract reads the stored assumptions** — `POST /api/models/{id}/extract` passed no assumptions to the extraction steps, unlike the first run; it now passes the model's stored ones, so the context it produces matches what a Re-run compares against
+
 ## [1.7.0-rc1] - 2026-11-30
 
 Release candidate for 1.7.0, "one model, iterated well": a run's state lives in the database, every run saves a version you can browse and diff, a re-run keeps your review decisions, code context comes from `context-link extract`, and the wizard checks your inputs against each other. A pre-release, so `pip install paranoid-cli` still installs 1.6.3; use `pip install --pre paranoid-cli` or `paranoid-cli==1.7.0rc1` to try it, and `theAstiv/paranoid/action@v1.7.0-rc1` for the GitHub Action (`@v1` stays on 1.6.3).

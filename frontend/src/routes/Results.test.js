@@ -466,6 +466,56 @@ describe('Results — header', () => {
     expect(title).toContain('Re-extract')
   })
 
+  // A7: the context a Re-run reuses was extracted from other inputs.
+  describe('stale context', () => {
+    it('asks to re-extract first instead of re-running', async () => {
+      getModel.mockResolvedValue({ ...baseModel, context_stale: true })
+      render(Results, { props: { params: { id: 'm1' } } })
+      await fireEvent.click(await screen.findByText('Re-run'))
+
+      const dialog = await screen.findByRole('alertdialog')
+      expect(dialog).toHaveTextContent('description, diagrams or code changed since the context was extracted')
+      expect(subscribeToRun).not.toHaveBeenCalled()
+      const reextract = within(dialog).getByText('Edit Context → Re-extract')
+      expect(reextract.getAttribute('href')).toBe('/models/m1/context')
+      expect(document.activeElement).toBe(reextract)
+    })
+
+    it('re-runs anyway on request', async () => {
+      getModel.mockResolvedValue({ ...baseModel, context_stale: true })
+      render(Results, { props: { params: { id: 'm1' } } })
+      await fireEvent.click(await screen.findByText('Re-run'))
+
+      await fireEvent.click(await screen.findByText('Re-run anyway'))
+
+      expect(subscribeToRun).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+
+    it('closes on Cancel and on Escape without running', async () => {
+      getModel.mockResolvedValue({ ...baseModel, context_stale: true })
+      render(Results, { props: { params: { id: 'm1' } } })
+      await fireEvent.click(await screen.findByText('Re-run'))
+      await fireEvent.click(await screen.findByText('Cancel'))
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+
+      await fireEvent.click(screen.getByText('Re-run'))
+      await fireEvent.keyDown(await screen.findByRole('alertdialog'), { key: 'Escape' })
+
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      expect(subscribeToRun).not.toHaveBeenCalled()
+    })
+
+    it('re-runs straight away when the context is current', async () => {
+      getModel.mockResolvedValue({ ...baseModel, context_stale: false })
+      render(Results, { props: { params: { id: 'm1' } } })
+      await fireEvent.click(await screen.findByText('Re-run'))
+
+      expect(subscribeToRun).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+  })
+
   it('blocks re-run and notifies when the configured provider has no API key', async () => {
     config.set({ default_provider: 'anthropic', anthropic_api_key_set: false })
     getModel.mockResolvedValue({ ...baseModel, provider: 'anthropic' })
