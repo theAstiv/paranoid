@@ -26,13 +26,15 @@
     <button
       type="button"
       on:click={() => expanded = !expanded}
+      aria-expanded={expanded}
       class="inline-flex items-center gap-1 font-mono text-[11px] px-2 py-0.5 rounded-chip border transition-colors {cvssChip(score)}">
       CVSS {cvssScoreLabel(score)}
     </button>
 
     {#if expanded}
-      <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-      <div class="fixed inset-0 z-10" on:click={() => expanded = false}></div>
+      <!-- Click-outside catcher, a pointer target only: the badge is a
+           disclosure button, so the keyboard closes it with the same button. -->
+      <div class="fixed inset-0 z-10" aria-hidden="true" on:click={() => expanded = false}></div>
       <!-- Opens downward (top-full), not upward like DreadBadge — on the
            first threat card near the top of the page, an upward popover
            has nowhere to go and gets clipped above the viewport. -->

@@ -12,7 +12,7 @@ vi.mock('./lib/api.js', async (importOriginal) => {
 })
 
 import App from './App.svelte'
-import { getConfig, fetchMe, listNotifications, markNotificationRead } from './lib/api.js'
+import { getConfig, fetchMe, listNotifications, listProjects, markNotificationRead } from './lib/api.js'
 import { menuOpen, notification, notify, currentUser, config } from './lib/stores.js'
 
 beforeEach(() => {
@@ -92,6 +92,54 @@ describe('App — menus (BB-100)', () => {
     expect(get(menuOpen)).toBeNull()
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(trigger)
+  })
+
+  it.each([
+    ['Switch project', 'project'],
+    ['User menu', 'user'],
+    ['Notifications', 'notif'],
+  ])('%s: tabbing out closes the menu; focus moving inside it does not', async (label, name) => {
+    // Something focusable in every menu: other projects, the admin's
+    // Instance settings link, a notification.
+    listProjects.mockResolvedValueOnce([{ id: 'p2', name: 'Other', member_role: 'owner' }])
+    listNotifications.mockResolvedValueOnce([{
+      id: 'n1', title: 'A notification', is_read: 1, entity_type: 'model',
+      entity_id: 'm1', model_id: 'm1', created_at: new Date().toISOString(),
+    }])
+    currentUser.set({ id: 'u1', username: 'alice', is_admin: true })
+    render(App)
+    await waitFor(() => expect(listNotifications).toHaveBeenCalled())
+    await tick()
+    const trigger = await screen.findByRole('button', { name: label })
+    await fireEvent.click(trigger)
+    expect(get(menuOpen)).toBe(name)
+    // The wrapper holds both the trigger and the open menu.
+    const wrapper = trigger.parentElement
+
+    // From the trigger into the menu (its last button), and a click on
+    // nothing focusable (relatedTarget null): the menu stays.
+    const inside = [...wrapper.querySelectorAll('button, a')].at(-1)
+    expect(inside).not.toBe(trigger)
+    await fireEvent.focusOut(trigger, { relatedTarget: inside })
+    expect(get(menuOpen)).toBe(name)
+    await fireEvent.focusOut(inside, { relatedTarget: null })
+    expect(get(menuOpen)).toBe(name)
+
+    // To a link outside the menu: it closes.
+    const elsewhere = screen.getByRole('link', { name: 'Dashboard' })
+    await fireEvent.focusOut(inside, { relatedTarget: elsewhere })
+    expect(get(menuOpen)).toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('a focusout from one menu does not close another that is open', async () => {
+    render(App)
+    const user = await screen.findByRole('button', { name: 'User menu' })
+    const notif = screen.getByRole('button', { name: 'Notifications' })
+    menuOpen.set('notif')
+    await tick()
+    await fireEvent.focusOut(user, { relatedTarget: notif })
+    expect(get(menuOpen)).toBe('notif')
   })
 
   it('ignores Escape when no menu is open', async () => {
@@ -258,5 +306,41 @@ describe('App — unknown routes and titles (BB-113, BB-109)', () => {
     window.location.hash = '#/settings'
     render(App)
     await waitFor(() => expect(document.title).toBe('Settings · Paranoid'))
+  })
+})
+
+describe('App — skip link (BB-108)', () => {
+  it('is the first tab stop, and hidden until focused', async () => {
+    render(App)
+    const skip = await screen.findByRole('link', { name: 'Skip to content' })
+    const tabbable = document.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])',
+    )
+    expect(tabbable[0]).toBe(skip)
+    expect(skip).toHaveClass('sr-only', 'focus:not-sr-only')
+  })
+
+  it('moves focus to the main content without changing the route', async () => {
+    window.location.hash = '#/dashboard'
+    render(App)
+    const skip = await screen.findByRole('link', { name: 'Skip to content' })
+    skip.focus()
+
+    // dispatchEvent returns false when the default (following "#content",
+    // which the router reads as a route) was prevented.
+    const followed = await fireEvent.click(skip)
+    expect(followed).toBe(false)
+
+    const main = screen.getByRole('main')
+    expect(main.id).toBe('content')
+    expect(document.activeElement).toBe(main)
+    expect(window.location.hash).toBe('#/dashboard')
+  })
+
+  it('is not on the standalone login page, which has no sidebar to skip', async () => {
+    window.location.hash = '#/login'
+    render(App)
+    await waitFor(() => expect(fetchMe).toHaveBeenCalled())
+    expect(screen.queryByRole('link', { name: 'Skip to content' })).toBeNull()
   })
 })

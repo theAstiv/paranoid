@@ -271,7 +271,9 @@
     : 'text-c-high')
 </script>
 
-<div class="card p-5 space-y-3 {selectable && selected ? 'ring-2 ring-c-accent/40' : ''}">
+<!-- data-threat-id, data-status-chip and data-card-actions are where Review
+     puts focus after a status change (BB-99). -->
+<div data-threat-id={threat.id} class="card p-5 space-y-3 {selectable && selected ? 'ring-2 ring-c-accent/40' : ''}">
   <!-- Header -->
   <div class="flex items-start justify-between gap-2">
     {#if selectable}
@@ -291,7 +293,7 @@
           <span class="font-mono text-[11px] px-2 py-0.5 rounded-chip border chip-violet" title="MAESTRO category">{threat.maestro_category}</span>
         {/if}
         {#if threat.status}
-          <span class="font-mono text-[11px] px-2 py-0.5 rounded-chip border capitalize {STATUS_CHIPS[threat.status] ?? 'chip-gray'}">
+          <span data-status-chip tabindex="-1" class="font-mono text-[11px] px-2 py-0.5 rounded-chip border capitalize {STATUS_CHIPS[threat.status] ?? 'chip-gray'}">
             {threat.status}
           </span>
         {/if}
@@ -469,7 +471,7 @@
 
   <!-- Actions -->
   {#if !readonly && (canEdit || hasEnrichment)}
-    <div class="flex items-center gap-2 pt-1 border-t border-c-border">
+    <div data-card-actions class="flex items-center gap-2 pt-1 border-t border-c-border">
       {#if canEdit && threat.status !== 'approved'}
         <button
           type="button"

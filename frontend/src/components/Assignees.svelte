@@ -3,6 +3,7 @@
   import { currentUser, currentProject, notify } from '../lib/stores.js'
   import { listAssignees, addAssignee, removeAssignee, listProjectMembers } from '../lib/api.js'
   import { initials } from '../lib/utils.js'
+  import { focusLeft } from '../lib/focus.js'
 
   /** @type {string} */
   export let modelId = ''
@@ -41,6 +42,22 @@
     }
   }
 
+  /** @type {HTMLButtonElement} */
+  let trigger
+
+  // The picker is a menu like the others: Escape closes it and gives focus
+  // back to its button, and tabbing out of it closes it (BB-100).
+  function handleKeydown(event) {
+    if (event.key === 'Escape' && open) {
+      open = false
+      trigger?.focus()
+    }
+  }
+
+  function handleFocusOut(event) {
+    if (open && focusLeft(event)) open = false
+  }
+
   async function assign(member) {
     try {
       const created = await addAssignee(modelId, { user_id: member.user_id })
@@ -61,7 +78,9 @@
   }
 </script>
 
-<div class="relative flex items-center">
+<svelte:window on:keydown={handleKeydown} />
+
+<div class="relative flex items-center" on:focusout={handleFocusOut}>
   <div class="flex items-center -space-x-2">
     {#each assignees as a (a.user_id)}
       <div
@@ -90,7 +109,11 @@
   {#if canAssign}
     <button
       type="button"
+      bind:this={trigger}
       on:click={openPicker}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      aria-label="Assign a user"
       class="ml-1.5 w-7 h-7 rounded-full border border-dashed border-c-border text-c-faint hover:text-c-accent hover:border-c-accent flex items-center justify-center flex-shrink-0"
       title="Assign a user"
     >
@@ -101,8 +124,9 @@
   {/if}
 
   {#if open}
-    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-    <div class="fixed inset-0 z-10" on:click={() => open = false}></div>
+    <!-- Click-outside catcher, a pointer target only: the keyboard closes the
+         picker with Escape or by tabbing out of it. -->
+    <div class="fixed inset-0 z-10" aria-hidden="true" on:click={() => open = false}></div>
     <div class="absolute left-0 top-full mt-1.5 z-20 w-56 bg-c-panel border border-c-border rounded-panel shadow-xl py-1 animate-pop-in">
       {#if candidates.length === 0}
         <p class="px-3 py-2 text-xs text-c-faint">No unassigned members.</p>

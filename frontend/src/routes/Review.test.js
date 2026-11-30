@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/svelte'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte'
 import { get } from 'svelte/store'
 import Review from './Review.svelte'
 
@@ -741,6 +741,81 @@ describe('Review — individual approve/reject', () => {
 
     await waitFor(() => expect(updateThreat).toHaveBeenCalledWith('t1', { status: 'rejected' }))
     expect(get(threats)[0].status).toBe('rejected')
+  })
+})
+
+describe('Review — focus after a status change (BB-99)', () => {
+  const three = () => [
+    threat({ id: 't1', name: 'First' }),
+    threat({ id: 't2', name: 'Second' }),
+    threat({ id: 't3', name: 'Third' }),
+  ]
+
+  /** The card (data-threat-id root) that shows this threat name. */
+  const cardOf = name => screen.getByText(name).closest('[data-threat-id]')
+
+  async function openPendingTab() {
+    await fireEvent.click(screen.getByRole('button', { name: /^pending/ }))
+  }
+
+  it('focuses the status chip when the card stays listed', async () => {
+    getModelThreats.mockResolvedValue(three())
+    render(Review, { props: { params: { id: 'm1' } } })
+    await screen.findByText('Second')
+
+    await fireEvent.click(within(cardOf('Second')).getByRole('button', { name: 'Approve' }))
+
+    await waitFor(() => expect(document.activeElement).toHaveAttribute('data-status-chip'))
+    expect(document.activeElement).toHaveTextContent('approved')
+    expect(cardOf('Second').contains(document.activeElement)).toBe(true)
+  })
+
+  it('does the same for Mark mitigated', async () => {
+    getModelThreats.mockResolvedValue(three())
+    render(Review, { props: { params: { id: 'm1' } } })
+    await screen.findByText('First')
+
+    await fireEvent.click(within(cardOf('First')).getByRole('button', { name: 'Mark mitigated' }))
+
+    await waitFor(() => expect(document.activeElement).toHaveTextContent('mitigated'))
+    expect(cardOf('First').contains(document.activeElement)).toBe(true)
+  })
+
+  it('moves to the next card\'s first action when the tab filters the card out', async () => {
+    getModelThreats.mockResolvedValue(three())
+    render(Review, { props: { params: { id: 'm1' } } })
+    await screen.findByText('Second')
+    await openPendingTab()
+
+    await fireEvent.click(within(cardOf('Second')).getByRole('button', { name: 'Reject' }))
+
+    await waitFor(() => expect(screen.queryByText('Second')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(
+      within(cardOf('Third')).getByRole('button', { name: 'Approve' })))
+  })
+
+  it('moves to the card above when the last card is filtered out', async () => {
+    getModelThreats.mockResolvedValue(three())
+    render(Review, { props: { params: { id: 'm1' } } })
+    await screen.findByText('Third')
+    await openPendingTab()
+
+    await fireEvent.click(within(cardOf('Third')).getByRole('button', { name: 'Approve' }))
+
+    await waitFor(() => expect(document.activeElement).toBe(
+      within(cardOf('Second')).getByRole('button', { name: 'Approve' })))
+  })
+
+  it('focuses the empty-list line when the last card on the tab goes', async () => {
+    getModelThreats.mockResolvedValue([threat({ id: 't1', name: 'Only' })])
+    render(Review, { props: { params: { id: 'm1' } } })
+    await screen.findByText('Only')
+    await openPendingTab()
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+
+    // Not just any ancestor containing the text (<body> would match too).
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('No pending threats.')))
   })
 })
 

@@ -17,9 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Re-extract reads the stored assumptions** — `POST /api/models/{id}/extract` passed no assumptions to the extraction steps, unlike the first run; it now passes the model's stored ones, so the context it produces matches what a Re-run compares against
+
 ### Accessibility
 
 - Diagram viewports (Results, attack tree, Review Context) can be used from the keyboard (BB-105): Tab to focus one, arrow keys pan (Shift for larger steps), `+` / `=` and `-` zoom within the mouse limits, `0` resets. A focus ring and a hint appear on focus, and the viewport is named "<diagram> diagram" with the hint as its description.
+
+### Fixed
+
+- **Keyboard focus after an action** (Phase 2 D1, BB-99). On Review, Approve, Reject and Mark mitigated no longer drop focus to the page: it goes to the card's status chip when the card stays in the list, or, when the status tab filters the card out, to the first action of the card that took its place (else the one above, else the "No … threats" line). After Post, focus returns to the comment box. After an export downloads, it returns to the Export button, unless you moved it in the meantime. The wizard already focused each step's heading (C2)
+- **Menus close when focus leaves them** (BB-100). Tabbing out of the project, user and notification menus, the Export menu or the assignee picker closes it, so it no longer stays drawn over the focused link. A click inside a menu on something that can't take focus leaves it open. The assignee picker also gained `aria-expanded` and Escape, and the DREAD and CVSS badges report `aria-expanded`
+- **Skip link** (BB-108). The first Tab stop on every page with the sidebar is "Skip to content", hidden until focused, which moves focus to the page's `<main id="content">` without changing the route
+- **Lint** (contributors): `eslint.config.js` uses eslint-plugin-svelte's `flat/recommended` and turns on `svelte/valid-compile`, so the compiler's a11y warnings fail `npm run lint`. The five `svelte-ignore a11y` comments are gone: the click-outside backdrops are `aria-hidden`, since the keyboard closes those menus with Escape or Tab. `require-each-key`, `infinite-reactive-loop` and `no-reactive-functions` are off, with the reasons in the config
 
 ## [1.7.0-rc1] - 2026-11-30
 
