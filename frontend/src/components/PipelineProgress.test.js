@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/svelte'
+import { tick } from 'svelte'
 import PipelineProgress from './PipelineProgress.svelte'
+import { ANNOUNCE_DELAY_MS } from '../lib/announce.js'
 
 // Helper: build a minimal SSE event object
 function evt(step, status, extras = {}) {
@@ -180,5 +182,145 @@ describe('PipelineProgress', () => {
     // The event log has a "Complete" row too, so read the header beside the percentage.
     expect(screen.getByText('100%').previousElementSibling).toHaveTextContent(/^Complete$/)
     expect(screen.queryByText('Did not finish')).not.toBeInTheDocument()
+  })
+})
+
+describe('PipelineProgress — screen-reader announcements (BB-102)', () => {
+  let rerender
+  let events
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const region = () => screen.getByTestId('progress-announcer')
+
+  function start(initial = [], props = {}) {
+    events = initial
+    ;({ rerender } = render(PipelineProgress, {
+      props: { events, running: true, totalIterations: 3, ...props },
+    }))
+  }
+
+  /** Append events as the SSE stream would, then let the delay pass. */
+  async function push(...more) {
+    events = [...events, ...more]
+    await rerender({ events })
+    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS)
+    await tick()
+  }
+
+  it('renders one empty polite status region before any event', () => {
+    start()
+    expect(screen.getAllByRole('status')).toHaveLength(1)
+    expect(region()).toHaveAttribute('aria-live', 'polite')
+    expect(region()).toHaveClass('sr-only')
+    expect(region()).toHaveTextContent(/^$/)
+  })
+
+  it('does not read out the events already on screen when it mounts', async () => {
+    start([evt('summarize', 'completed'), evt('extract_assets', 'started')])
+    vi.advanceTimersByTime(5000)
+    await tick()
+    expect(region()).toHaveTextContent(/^$/)
+  })
+
+  it('announces a step starting, with its iteration', async () => {
+    start()
+    await push(evt('generate_threats', 'started', { iteration: 2 }))
+    expect(region()).toHaveTextContent('Generate Threats started, iteration 2 of 3')
+  })
+
+  it('announces a step finishing', async () => {
+    start()
+    await push(evt('extract_assets', 'completed', { message: 'Identified 12 assets/entities' }))
+    expect(region()).toHaveTextContent('Extract Assets done')
+  })
+
+  it('announces a reused step with the version it came from', async () => {
+    start()
+    await push(evt('summarize', 'reused', { data: { from_version: 3 } }))
+    expect(region()).toHaveTextContent('Summarize reused from version 3')
+  })
+
+  it('stays silent for info events', async () => {
+    start()
+    await push(evt('rule_engine', 'info', { message: 'Matched 4 patterns' }))
+    expect(region()).toHaveTextContent(/^$/)
+  })
+
+  it('waits for the delay, and announces a burst once, ending on the newest step', async () => {
+    start()
+    events = [evt('summarize', 'reused', { data: { from_version: 2 } })]
+    await rerender({ events })
+    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS - 1)
+    await tick()
+    expect(region()).toHaveTextContent(/^$/)
+
+    await push(evt('extract_assets', 'started'))
+    expect(region()).toHaveTextContent(/^Extract Assets started$/)
+  })
+
+  it('keeps a warning that a later step arrives right behind', async () => {
+    start()
+    events = [evt('extract_assets', 'warning', { message: 'The context is stale.' })]
+    await rerender({ events })
+    await push(evt('summarize', 'started'))
+    expect(region()).toHaveTextContent('Warning, Extract Assets: The context is stale. Summarize started')
+  })
+
+  it('does not repeat an identical message', async () => {
+    start()
+    await push(evt('generate_threats', 'started', { iteration: 1 }))
+    const node = region().firstChild
+    await push(evt('rule_engine', 'info'), evt('generate_threats', 'started', { iteration: 1, timestamp: 2 }))
+    expect(region()).toHaveTextContent('Generate Threats started, iteration 1 of 3')
+    // Same text node, not re-created: nothing new for a screen reader to read.
+    expect(region().firstChild).toBe(node)
+  })
+
+  it('announces the run completing, with why it stopped when that matters', async () => {
+    start()
+    await push(evt('complete', 'completed', {
+      message: 'Pipeline complete: 1 iterations, 20 threats',
+      data: { stopped_reason: 'provider_offline' },
+    }))
+    expect(region()).toHaveTextContent(
+      'Pipeline complete: 1 iterations, 20 threats. Provider offline — rule engine only results',
+    )
+  })
+
+  it('announces the run failing', async () => {
+    start()
+    await push(evt('complete', 'failed', { message: 'Pipeline failed: provider error' }))
+    expect(region()).toHaveTextContent('Pipeline failed: provider error')
+  })
+
+  it('announces a step failing', async () => {
+    start()
+    await push(evt('summarize_code', 'failed', { message: 'Code context unavailable — continuing without' }))
+    expect(region()).toHaveTextContent('Analyze Code failed: Code context unavailable — continuing without')
+  })
+
+  it('says the run did not finish when it stops without a complete event', async () => {
+    start()
+    await push(evt('summarize', 'started'))
+    await rerender({ events, running: false })
+    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS)
+    await tick()
+    expect(region()).toHaveTextContent('The pipeline did not finish')
+  })
+
+  it('announces a re-run from its first step after the log is cleared', async () => {
+    start()
+    await push(evt('summarize', 'started'))
+    events = []
+    await rerender({ events })
+    await push(evt('summarize', 'started', { timestamp: 99 }))
+    expect(region()).toHaveTextContent('Summarize started')
   })
 })

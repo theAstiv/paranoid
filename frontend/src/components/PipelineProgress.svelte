@@ -1,5 +1,8 @@
 <script>
+  import { onDestroy } from 'svelte'
   import { plural } from '../lib/utils.js'
+  import { ANNOUNCE_DELAY_MS, progressAnnouncement } from '../lib/announce.js'
+  import LiveRegion from './LiveRegion.svelte'
 
   /** @type {object[]} SSE PipelineEvent objects */
   export let events = []
@@ -103,6 +106,66 @@
   // Not running is not the same as done: a run the server lost ends without a
   // completed 'complete' event.
   $: finished = events.some(e => e.step === 'complete' && e.status === 'completed')
+
+  // Screen-reader announcements (BB-102): steps, warnings, failures and the
+  // run's end, never `info` detail. Events already on screen at mount are not
+  // read out, and a burst (a replayed log, steps reused back to back) is
+  // announced once, after it settles: the latest step, plus any warning or
+  // failure in it, which a later step must not drop.
+  let announcement = ''
+  let seen = events.length
+  let wasRunning = running
+  /** @type {{ text: string, keep: boolean }[]} */
+  let pending = []
+  let announceTimer = null
+
+  $: trackEvents(events)
+  $: trackRunning(running)
+
+  function trackEvents(evts) {
+    // A Re-run clears the log and starts again.
+    if (evts.length < seen) {
+      seen = 0
+      announcement = ''
+    }
+    for (const evt of evts.slice(seen)) {
+      const stoppedLabel = evt.step === 'complete' && evt.data?.stopped_reason !== 'max_iterations'
+        ? STOPPED_REASON_CONFIG[evt.data?.stopped_reason]?.label ?? ''
+        : ''
+      const entry = progressAnnouncement(evt, {
+        label: STEP_LABELS[evt.step] ?? evt.step,
+        totalIterations,
+        stoppedLabel,
+      })
+      if (entry) queueAnnouncement(entry)
+    }
+    seen = evts.length
+  }
+
+  // The stream ended without a complete event: the run was lost.
+  function trackRunning(isRunning) {
+    if (wasRunning && !isRunning && events.length > 0 && !events.some(e => e.step === 'complete')) {
+      queueAnnouncement({ text: 'The pipeline did not finish', keep: true })
+    }
+    wasRunning = isRunning
+  }
+
+  function queueAnnouncement(entry) {
+    // Only the newest step counts; a step superseded within the burst is old news.
+    pending = [...pending.filter(p => p.keep), entry]
+    clearTimeout(announceTimer)
+    announceTimer = setTimeout(flushAnnouncement, ANNOUNCE_DELAY_MS)
+  }
+
+  function flushAnnouncement() {
+    announceTimer = null
+    const text = pending.map(p => p.text).join('. ')
+    pending = []
+    // An identical message is not repeated: the region's text simply stays.
+    if (text) announcement = text
+  }
+
+  onDestroy(() => clearTimeout(announceTimer))
 </script>
 
 <div class="space-y-4">
@@ -233,3 +296,6 @@
     {/if}
   </div>
 </div>
+
+<!-- Outside the space-y-4 column, whose margin would give the hidden region height. -->
+<LiveRegion message={announcement} testId="progress-announcer" />
