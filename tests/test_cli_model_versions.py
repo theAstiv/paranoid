@@ -1,6 +1,7 @@
 """`paranoid models versions` and `paranoid models diff` (Phase 2 A4)."""
 
 import json
+import zlib
 from unittest.mock import patch
 
 import pytest
@@ -13,8 +14,10 @@ from cli.errors import CLIError
 
 
 def _fake_embed(text: str) -> list[float]:
+    # crc32, not hash(): str hashing is salted per process, so hash() put two
+    # different threats in the same bucket in about 1 run in 16.
     vec = [0.0] * 16
-    vec[hash(text) % 16] = 1.0
+    vec[zlib.crc32(text.encode()) % 16] = 1.0
     return vec
 
 

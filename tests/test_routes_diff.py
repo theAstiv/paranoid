@@ -5,6 +5,7 @@ happy-path structure of the diff response. The embedding path is bypassed
 via mock so no fastembed dependency is required.
 """
 
+import zlib
 from unittest.mock import patch
 
 import pytest
@@ -97,7 +98,7 @@ async def test_diff_happy_path_response_shape(client):
 
     def fake_embed(text: str) -> list[float]:
         vec = [0.0] * 16
-        vec[hash(text) % 16] = 1.0
+        vec[zlib.crc32(text.encode()) % 16] = 1.0  # hash() is salted per process
         return vec
 
     with patch("backend.db.crud_diff.embed_text", side_effect=fake_embed):

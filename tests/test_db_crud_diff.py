@@ -9,6 +9,7 @@ embedding path is tested with mock embeddings so fastembed is not required
 in CI.
 """
 
+import zlib
 from unittest.mock import patch
 
 import pytest
@@ -56,8 +57,11 @@ async def _add_threat(
 
 
 def _fake_embed(text: str) -> list[float]:
-    """Deterministic fake embedding: one-hot on text hash bucket (dim=16)."""
-    idx = hash(text) % 16
+    """Deterministic fake embedding: one-hot on a crc32 bucket (dim=16).
+
+    Not hash(): str hashing is salted per process, so it isn't deterministic.
+    """
+    idx = zlib.crc32(text.encode()) % 16
     vec = [0.0] * 16
     vec[idx] = 1.0
     return vec
