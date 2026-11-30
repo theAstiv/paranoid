@@ -29,6 +29,7 @@ from backend.db.crud import (
     replace_model_diagrams,
     update_threat_model,
     update_threat_model_status,
+    update_usage_summary,
 )
 from backend.db.maestro_tags import try_tag_model_assets
 from backend.db.versions import try_create_version
@@ -38,6 +39,7 @@ from backend.models.enums import Framework
 from backend.models.extended import AttackTree, DiagramData, TestSuite
 from backend.models.state import AssetsList, FlowsList, ThreatsList
 from backend.pipeline.confidence import score_threat_confidence
+from backend.providers.usage import merge_run_usage
 from backend.scoring.cvss31 import to_vector_string
 
 
@@ -312,7 +314,10 @@ async def _persist(
         await update_threat_model(model_id, gap_summaries=json.dumps(gap_summaries))
 
     if usage_summary:
-        await update_threat_model(model_id, usage_summary=json.dumps(usage_summary))
+        # Merged like the web COMPLETE handler does; a new model has nothing to merge into.
+        await update_usage_summary(
+            model_id, lambda current: merge_run_usage(current, usage_summary)
+        )
 
     if diagrams:
         await replace_model_diagrams(model_id, [diagram_data_to_row(d) for d in diagrams])

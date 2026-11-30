@@ -27,7 +27,7 @@ from backend.db import (
 from backend.db.connection import db
 from backend.db.schema import init_database_with_connection
 from backend.models.enums import StrideCategory
-from backend.models.state import ThreatsList
+from backend.models.state import Asset, AssetsList, FlowsList, ThreatsList
 from backend.pipeline import live_runs
 from backend.pipeline.runner import PipelineEvent, PipelineStep
 from backend.routes import models as models_routes
@@ -228,6 +228,65 @@ async def test_comments_and_notifications_follow_and_no_orphan_comments_remain(m
     old = await _snapshot(model_id, 1)
     assert dropped["id"] in {c["id"] for c in old.comments}
     assert {c["username"] for c in old.comments} == {"rev"}
+
+
+def _extracting():
+    async def runner(*args, **kwargs):
+        assert kwargs["stop_after"] == "extraction"
+        yield PipelineEvent(
+            step=PipelineStep.EXTRACT_ASSETS,
+            status="completed",
+            message="ok",
+            data={"assets": AssetsList(assets=[Asset(type="Asset", name="API", description="")])},
+        )
+        yield PipelineEvent(
+            step=PipelineStep.EXTRACT_FLOWS,
+            status="completed",
+            message="ok",
+            data={"flows": FlowsList(data_flows=[], trust_boundaries=[], threat_sources=[])},
+        )
+        yield PipelineEvent(step=PipelineStep.COMPLETE, status="completed", message="done")
+
+    return runner
+
+
+async def _reextract(model_id: str) -> None:
+    with (
+        patch("backend.routes.models.build_provider_from_record", return_value=MagicMock()),
+        patch("backend.routes.models.build_fast_provider", return_value=None),
+        patch("backend.routes.models.run_pipeline_for_model", _extracting()),
+    ):
+        resp = await models_routes.extract_model_context(model_id, _rate=None, _authz=None)
+        await asyncio.wait_for(_collect(resp), timeout=10)
+
+
+@pytest.mark.asyncio
+async def test_a_threat_comment_survives_a_reextract_and_is_carried_by_the_next_run(model_id):
+    """E3: Re-extract deletes the comments on the context rows it replaces,
+    but not threat comments: those are the next run's to carry (A6)."""
+    await _run(model_id, _completing(make_stride_threats()))
+    first = await _threats_by_name(model_id)
+    await crud.update_threat_status(first[_SQLI]["id"], "approved")
+    on_threat = await crud_comments.create_comment(
+        model_id, None, "keep me", entity_type="threat", entity_id=first[_SQLI]["id"]
+    )
+    asset_id = await crud.create_asset(model_id, "Asset", "Old API", "")
+    on_asset = await crud_comments.create_comment(
+        model_id, None, "on a generated asset", entity_type="asset", entity_id=asset_id
+    )
+
+    await _reextract(model_id)
+
+    assert await crud.list_threats(model_id) == []
+    assert await crud_comments.get_comment(on_asset["id"]) is None
+    assert (await crud_comments.get_comment(on_threat["id"]))["entity_id"] == first[_SQLI]["id"]
+
+    await _run(model_id, _completing(make_stride_threats()))
+
+    after = await _threats_by_name(model_id)
+    assert after[_SQLI]["status"] == "approved"
+    on_sqli = await crud_comments.list_comments(model_id, "threat", after[_SQLI]["id"])
+    assert [c["id"] for c in on_sqli] == [on_threat["id"]]
 
 
 @pytest.mark.asyncio

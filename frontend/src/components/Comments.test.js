@@ -134,6 +134,37 @@ describe('Comments — posting', () => {
 
     await waitFor(() => expect(notify).toHaveBeenCalledWith('error', expect.stringContaining('rate limited')))
   })
+
+  it('puts focus back in the comment box after posting (BB-99)', async () => {
+    createComment.mockResolvedValue({ ...rootComment, id: 'new-1', body: 'Hello world' })
+    render(Comments, { props: { modelId: 'm1' } })
+    await screen.findByText('No comments yet.')
+
+    const textarea = screen.getByRole('textbox', { name: 'Add a comment' })
+    await fireEvent.input(textarea, { target: { value: 'Hello world' } })
+    const post = screen.getByRole('button', { name: 'Post' })
+    post.focus()
+    await fireEvent.click(post)
+
+    await screen.findByText('Hello world')
+    await waitFor(() => expect(document.activeElement).toBe(textarea))
+  })
+
+  it('puts focus back in the box after a failed post too, with the draft kept', async () => {
+    createComment.mockRejectedValue(new Error('rate limited'))
+    render(Comments, { props: { modelId: 'm1' } })
+    await screen.findByText('No comments yet.')
+
+    const textarea = screen.getByRole('textbox', { name: 'Add a comment' })
+    await fireEvent.input(textarea, { target: { value: 'x' } })
+    const post = screen.getByRole('button', { name: 'Post' })
+    post.focus()
+    await fireEvent.click(post)
+
+    await waitFor(() => expect(notify).toHaveBeenCalled())
+    await waitFor(() => expect(document.activeElement).toBe(textarea))
+    expect(textarea.value).toBe('x')
+  })
 })
 
 describe('Comments — replying', () => {

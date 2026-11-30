@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.config import API_KEY_FIELDS, VERSION, settings
+from backend.config import API_KEY_FIELDS, VERSION, env_key_source, settings
 from backend.db.connection import DatabaseDirectoryError, db
 from backend.db.crud import delete_config_value, fail_interrupted_runs, get_config_value
 from backend.db.crud_activity import notify_users
@@ -86,6 +86,36 @@ async def _bootstrap_admin_if_needed() -> None:
         is_admin=True,
     )
     logger.info("Created initial admin user (username: admin)")
+
+
+async def _hydrate_api_keys() -> None:
+    """Load API keys saved through Settings from the config table into settings.
+
+    Only for keys the environment doesn't set: a key from the process env or
+    from `.env` wins, by the same test the config routes use (env_key_source,
+    D12). A decryption failure (rotated CONFIG_SECRET, corrupt row) is logged
+    and the field is left empty, so the user sees the first-run banner rather
+    than a silent half-broken state.
+    """
+    for env_name, key in API_KEY_FIELDS.values():
+        if env_key_source(env_name) is not None:
+            continue
+        try:
+            stored = await get_config_value(key)
+        except PATDecryptionError:
+            logger.warning(
+                f"Decryption failed for DB config key {key!r} — "
+                "leaving field unset. Re-enter the credential in Settings."
+            )
+            try:
+                await delete_config_value(key)
+                logger.info(f"Removed stale ciphertext for {key!r} from config table.")
+            except Exception as del_exc:
+                logger.warning(f"Could not remove stale ciphertext for {key!r}: {del_exc}")
+            continue
+        if stored:
+            setattr(settings, key, stored)
+            logger.info(f"Loaded {key} from DB (env unset).")
 
 
 def _non_tls_origins(origins: list[str]) -> list[str]:
@@ -213,30 +243,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             stuck_sources,
         )
 
-    # Hydrate API keys from the config table into settings, but only for
-    # fields NOT already sourced from the environment — env wins. A
-    # decryption failure (rotated CONFIG_SECRET, corrupt row) is logged and
-    # the field is left empty so the user sees the first-run banner rather
-    # than a silent half-broken state.
-    for env_name, key in API_KEY_FIELDS.values():
-        if os.environ.get(env_name, "").strip():
-            continue
-        try:
-            stored = await get_config_value(key)
-        except PATDecryptionError:
-            logger.warning(
-                f"Decryption failed for DB config key {key!r} — "
-                "leaving field unset. Re-enter the credential in Settings."
-            )
-            try:
-                await delete_config_value(key)
-                logger.info(f"Removed stale ciphertext for {key!r} from config table.")
-            except Exception as del_exc:
-                logger.warning(f"Could not remove stale ciphertext for {key!r}: {del_exc}")
-            continue
-        if stored:
-            setattr(settings, key, stored)
-            logger.info(f"Loaded {key} from DB (env unset).")
+    await _hydrate_api_keys()
 
     # Load seed patterns
     await load_all_seeds()

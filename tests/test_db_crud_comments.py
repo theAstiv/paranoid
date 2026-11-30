@@ -119,3 +119,58 @@ async def test_delete_entity_comments(test_db):
     assert "On t1" not in bodies
     assert "On t2" in bodies
     assert "Model-level" in bodies
+
+
+async def _commented_context() -> dict[str, str]:
+    """A generated and a user-edited asset and flow, a threat, each with a comment."""
+    from backend.db import crud
+
+    await _seed_model()
+    ids = {
+        "asset": await crud.create_asset("model-1", "Asset", "API", ""),
+        "kept_asset": await crud.create_asset("model-1", "Asset", "DB", "", user_edited=True),
+        "flow": await crud.create_flow("model-1", "data", "q", "API", "DB"),
+        "kept_flow": await crud.create_flow("model-1", "data", "r", "DB", "API", user_edited=True),
+        "threat": await crud.create_threat(
+            model_id="model-1",
+            name="t",
+            description="d",
+            target="API",
+            impact="High",
+            likelihood="Low",
+            mitigations=[],
+        ),
+    }
+    for name, entity_id in ids.items():
+        entity_type = name.removeprefix("kept_")
+        await crud_comments.create_comment(
+            "model-1", None, name, entity_type=entity_type, entity_id=entity_id
+        )
+    await crud_comments.create_comment("model-1", None, "model")
+    return ids
+
+
+@pytest.mark.asyncio
+async def test_clear_model_data_deletes_comments_on_the_rows_it_removes(test_db):
+    """Re-extract: comments on regenerated assets/flows were orphaned (E3).
+    Threat comments stay for the next run's carry (A6)."""
+    from backend.db import crud
+
+    await _commented_context()
+
+    await crud.clear_model_data("model-1", preserve_user_edits=True)
+
+    bodies = {c["body"] for c in await crud_comments.list_comments("model-1")}
+    assert bodies == {"kept_asset", "kept_flow", "threat", "model"}
+
+
+@pytest.mark.asyncio
+async def test_clear_model_data_without_preserving_edits_deletes_all_context_comments(test_db):
+    from backend.db import crud
+
+    await _commented_context()
+
+    await crud.clear_model_data("model-1")
+
+    bodies = {c["body"] for c in await crud_comments.list_comments("model-1")}
+    assert bodies == {"threat", "model"}

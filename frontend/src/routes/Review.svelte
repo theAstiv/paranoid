@@ -1,7 +1,7 @@
 <svelte:options runes={true} />
 
 <script>
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import { getModel, getModelThreats, updateThreat, bulkUpdateThreatStatus, getCommentCounts, followRun } from '../lib/api.js'
   import { threats, currentModel, currentProject, currentUser, notify } from '../lib/stores.js'
@@ -315,8 +315,45 @@
     ...($threats.some(t => t.source === 'dependency') ? [['dependency', 'Dependency']] : []),
   ])
 
+  /** @type {HTMLElement | undefined} */
+  let listEl = $state()
+  /** @type {HTMLElement | undefined} */
+  let emptyEl = $state()
+
+  /**
+   * The clicked button is gone after a status change (Approve hides on an
+   * approved card), so focus would fall to <body> (BB-99).
+   * - The card is still listed: focus its status chip, which now reads the
+   *   new status.
+   * - A status tab filtered it out (Approve on the Pending tab): focus the
+   *   first action of the card that took its place, else of the one above
+   *   it, else the "No … threats" line. The list closes up under the
+   *   pointer, and the keyboard follows it, so a run of triage is a run of
+   *   Enter presses, the way archiving in a mail client moves to the next
+   *   message.
+   */
+  async function focusAfterStatusChange(id, index) {
+    await tick()
+    const cardFor = cardId => [...(listEl?.querySelectorAll('[data-threat-id]') ?? [])]
+      .find(el => el.getAttribute('data-threat-id') === cardId)
+    if (filtered.some(t => t.id === id)) {
+      cardFor(id)?.querySelector('[data-status-chip]')?.focus()
+      return
+    }
+    const next = filtered[index] ?? filtered[index - 1]
+    if (!next) {
+      emptyEl?.focus()
+      return
+    }
+    const card = cardFor(next.id)
+    const target = card?.querySelector('[data-card-actions] button') ?? card?.querySelector('[data-status-chip]')
+    target?.focus()
+  }
+
   async function setThreatStatus(threat, status, verb) {
+    const index = filtered.findIndex(t => t.id === threat.id)
     threats.update(ts => ts.map(t => t.id === threat.id ? { ...t, status } : t))
+    focusAfterStatusChange(threat.id, index)
     try {
       await updateThreat(threat.id, { status })
     } catch (err) {
@@ -591,7 +628,7 @@
       <div class="w-6 h-6 border-2 border-c-accent border-t-transparent rounded-full animate-spin-slow"></div>
     </div>
   {:else if filtered.length === 0}
-    <div class="text-center py-12 text-c-faint text-sm">
+    <div bind:this={emptyEl} tabindex="-1" class="text-center py-12 text-c-faint text-sm">
       No {filter === 'all' ? '' : filter} threats{selectedCategories.length > 0 || sourceFilter !== 'all' ? ' matching filters' : ''}.
     </div>
   {:else}
@@ -605,7 +642,7 @@
       {/if}
       <span class="ml-auto text-xs text-c-faint font-mono">{plural(filtered.length, 'threat')}</span>
     </div>
-    <div class="space-y-4">
+    <div bind:this={listEl} class="space-y-4">
       {#each filtered as threat (threat.id)}
         <ThreatCard
           {threat}
