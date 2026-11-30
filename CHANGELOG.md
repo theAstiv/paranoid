@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Re-extract reads the stored assumptions** — `POST /api/models/{id}/extract` passed no assumptions to the extraction steps, unlike the first run; it now passes the model's stored ones, so the context it produces matches what a Re-run compares against
+### Accessibility
+
+- Diagram viewports (Results, attack tree, Review Context) can be used from the keyboard (BB-105): Tab to focus one, arrow keys pan (Shift for larger steps), `+` / `=` and `-` zoom within the mouse limits, `0` resets. A focus ring and a hint appear on focus, and the viewport is named "<diagram> diagram" with the hint as its description.
 
 ## [1.7.0-rc1] - 2026-11-30
 
