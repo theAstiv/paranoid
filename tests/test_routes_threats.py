@@ -537,6 +537,7 @@ async def test_a_refused_generation_still_counts_its_tokens_and_refusal(client, 
     assert resp.status_code == 422
     usage = await _usage(model_id)
     assert usage["refusal_count"] == 1
+    assert usage["generate_refusal_count"] == 1  # kept by the next run's merge (E3)
     assert usage["total_tokens"] == 80
 
 
@@ -566,3 +567,36 @@ async def test_nothing_is_recorded_without_steps_or_refusals(client, saved_threa
         await client.post(f"/api/threats/{saved_threat['id']}/attack-tree")
 
     assert await _usage(model_id) is None
+
+
+@pytest.mark.asyncio
+async def test_a_later_run_keeps_the_generate_usage(client, saved_threat):
+    """E3: a run's COMPLETE replaced usage_summary, losing Generate's tokens."""
+    from backend.pipeline.runner import PipelineEvent, PipelineStep
+    from backend.routes.models import _persist_pipeline_event
+
+    model_id = saved_threat["model_id"]
+    existing = build_run_usage([_step("generate_threats", 1000)]).model_dump()
+    await crud.update_threat_model(model_id, usage_summary=json.dumps(existing))
+    tree = MagicMock(mermaid_source="graph TD; A-->B")
+    runner = _generating_runner(
+        "generate_attack_tree_for_threat", tree, [_step("generate_attack_tree", 250)], refusals=1
+    )
+    with patch("backend.routes.threats._default_runner", return_value=runner):
+        resp = await client.post(f"/api/threats/{saved_threat['id']}/attack-tree")
+    assert resp.status_code == 201
+
+    run_usage = build_run_usage([_step("generate_threats", 700)]).model_dump()
+    event = PipelineEvent(
+        step=PipelineStep.COMPLETE,
+        status="completed",
+        message="done",
+        data={"threats": None, "usage": run_usage},
+    )
+    await _persist_pipeline_event(model_id, event)
+    await _persist_pipeline_event(model_id, event)  # a replay changes nothing
+
+    usage = await _usage(model_id)
+    assert [s["step"] for s in usage["steps"]] == ["generate_threats", "generate_attack_tree"]
+    assert usage["total_tokens"] == 950
+    assert usage["refusal_count"] == 1

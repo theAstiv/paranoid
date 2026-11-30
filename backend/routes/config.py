@@ -2,7 +2,6 @@
 
 import hmac
 import logging
-import os
 import re
 from typing import Annotated, Literal
 from urllib.parse import urlparse
@@ -12,7 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
 from backend.auth.dependencies import get_current_user
-from backend.config import API_KEY_FIELDS, VERSION, settings
+from backend.config import API_KEY_FIELDS, VERSION, env_key_source, settings
 from backend.db.crud import (
     delete_config_value,
     get_config_value,
@@ -43,11 +42,15 @@ ProviderName = Literal["anthropic", "openai", "ollama", "bedrock"]
 
 
 async def _api_key_source(provider: str) -> str | None:
-    """Return ``"env"``, ``"db"``, or ``None`` for a provider's current key source."""
+    """Return ``"env"``, ``"db"``, or ``None`` for a provider's current key source.
+
+    ``"env"`` covers a key set only in `.env` too: like a real env var it is
+    read-only and beats a DB copy (D12, BB-77). The DB copy, if any, is unused.
+    """
     if provider not in API_KEY_FIELDS:
         return None  # bedrock and ollama have no API key concept
     env_name, db_key = API_KEY_FIELDS[provider]
-    if os.environ.get(env_name, "").strip():
+    if env_key_source(env_name) is not None:
         return "env"
     try:
         value = await get_config_value(db_key)
@@ -59,10 +62,6 @@ async def _api_key_source(provider: str) -> str | None:
         return None
     if value:
         return "db"
-    # No env var, no DB row — but a key loaded from `.env` lands directly in
-    # pydantic Settings without ever touching os.environ or the DB.
-    if getattr(settings, db_key, "").strip():
-        return "env"
     return None
 
 
@@ -198,10 +197,16 @@ def _check_key_update(provider: str, secret: SecretStr | None) -> None:
     """400 if a PATCH to one API-key field would be refused. Runs for every key
     field before anything is applied, so a refused request changes nothing."""
     env_name, key = API_KEY_FIELDS[provider]
-    if os.environ.get(env_name, "").strip():
+    source = env_key_source(env_name)
+    if source == "env":
         raise HTTPException(
             status_code=400,
             detail=f"{key} is managed by environment variable {env_name}",
+        )
+    if source == ".env":
+        raise HTTPException(
+            status_code=400,
+            detail=f"{key} is managed by {env_name} in the .env file",
         )
     if secret is not None and secret.get_secret_value().strip() == "":
         raise HTTPException(

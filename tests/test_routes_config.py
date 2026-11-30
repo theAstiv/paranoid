@@ -3,8 +3,9 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from backend import config as config_module
 from backend.config import settings
-from backend.db.crud import get_config_value
+from backend.db.crud import get_config_value, set_config_value
 from backend.main import app
 from backend.security import source_key
 
@@ -22,6 +23,8 @@ async def client(test_db, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "anthropic_api_key", "")
     monkeypatch.setattr(settings, "openai_api_key", "")
     monkeypatch.setattr(settings, "default_provider", "anthropic")
+    # Never read the developer's real .env: a key there makes every key read-only.
+    monkeypatch.setattr(config_module, "ENV_FILE", str(tmp_path / "absent.env"))
     source_key._reset_cache_for_tests()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
@@ -224,11 +227,17 @@ async def test_first_run_false_after_key_set(client):
     assert resp.json()["first_run"] is False
 
 
+def _write_dotenv(monkeypatch, tmp_path, text: str) -> None:
+    path = tmp_path / "test.env"
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(config_module, "ENV_FILE", str(path))
+
+
 @pytest.mark.asyncio
-async def test_first_run_false_when_key_loaded_from_dotenv(client, monkeypatch):
-    """A key loaded into pydantic Settings from `.env` (not exported to the
-    process environment) must still count as configured — first_run false and
-    the source reported as `env`, not just `db`."""
+async def test_first_run_false_when_key_loaded_from_dotenv(client, monkeypatch, tmp_path):
+    """A key set only in `.env` (not exported to the process environment)
+    counts as configured, with the source reported as `env`."""
+    _write_dotenv(monkeypatch, tmp_path, "anthropic_api_key=sk-ant-from-dotenv\n")
     monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-from-dotenv")
     resp = await client.get("/api/config/")
     data = resp.json()
@@ -237,19 +246,77 @@ async def test_first_run_false_when_key_loaded_from_dotenv(client, monkeypatch):
     assert data["anthropic_api_key_source"] == "env"
 
 
-@pytest.mark.asyncio
-async def test_db_key_wins_source_over_dotenv_settings(client, monkeypatch):
-    """A key saved through the API (→ DB) takes precedence as the reported
-    source over a `.env`-loaded settings value for the same provider —
-    matching main.py's startup hydration order (DB overrides `.env`)."""
-    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-from-dotenv")
-    resp = await client.patch("/api/config/", json={"anthropic_api_key": "sk-ant-from-db"})
-    assert resp.status_code == 200
+# ---------------------------------------------------------------------------
+# BB-77 (D12): a key from the process env or from `.env` is read-only, and the
+# config routes and the startup hydration agree on where a key comes from.
+# ---------------------------------------------------------------------------
 
-    resp = await client.get("/api/config/")
-    data = resp.json()
-    assert data["anthropic_api_key_source"] == "db"
-    assert data["first_run"] is False
+
+@pytest.mark.asyncio
+async def test_a_dotenv_key_rejects_patch_and_beats_a_db_copy(client, monkeypatch, tmp_path):
+    """BB-77: a `.env` key could be replaced through the API, and the DB copy
+    then won. Now it is read-only like an env var, and a DB row saved before
+    the fix doesn't change the reported source."""
+    _write_dotenv(monkeypatch, tmp_path, "ANTHROPIC_API_KEY=sk-ant-from-dotenv\n")
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-from-dotenv")
+    await set_config_value("anthropic_api_key", "sk-ant-old-db-copy", encrypted=True)
+
+    resp = await client.patch("/api/config/", json={"anthropic_api_key": "sk-ant-other"})
+    assert resp.status_code == 400
+    assert ".env" in resp.json()["detail"]
+    resp = await client.patch("/api/config/", json={"anthropic_api_key": None})
+    assert resp.status_code == 400
+
+    assert settings.anthropic_api_key == "sk-ant-from-dotenv"
+    assert (await client.get("/api/config/")).json()["anthropic_api_key_source"] == "env"
+
+
+@pytest.mark.asyncio
+async def test_a_blank_dotenv_key_is_not_a_source(client, monkeypatch, tmp_path):
+    _write_dotenv(monkeypatch, tmp_path, "ANTHROPIC_API_KEY=\nOTHER=x\n")
+    resp = await client.patch("/api/config/", json={"anthropic_api_key": "sk-ant-db"})
+    assert resp.status_code == 200
+    assert (await client.get("/api/config/")).json()["anthropic_api_key_source"] == "db"
+
+
+@pytest.mark.asyncio
+async def test_a_settings_value_with_no_source_is_not_reported_as_env(client, monkeypatch):
+    """The old fallback called any in-memory value `env` while PATCH still
+    accepted it. Without env, `.env` or a DB row there is no source."""
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-in-memory")
+    assert (await client.get("/api/config/")).json()["anthropic_api_key_source"] is None
+    resp = await client.patch("/api/config/", json={"anthropic_api_key": "sk-ant-db"})
+    assert resp.status_code == 200
+    assert (await client.get("/api/config/")).json()["anthropic_api_key_source"] == "db"
+
+
+@pytest.mark.parametrize(
+    ("where", "source", "patch_status", "hydrated"),
+    [
+        ("env", "env", 400, "sk-ant-from-env"),
+        (".env", "env", 400, "sk-ant-from-dotenv"),
+        ("db", "db", 200, "sk-ant-from-db"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_source_patch_and_startup_hydration_agree(
+    client, monkeypatch, tmp_path, where, source, patch_status, hydrated
+):
+    from backend.main import _hydrate_api_keys
+
+    await set_config_value("anthropic_api_key", "sk-ant-from-db", encrypted=True)
+    if where == "env":
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-from-env")
+        monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-from-env")
+    elif where == ".env":
+        _write_dotenv(monkeypatch, tmp_path, "ANTHROPIC_API_KEY=sk-ant-from-dotenv\n")
+        monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-from-dotenv")
+
+    await _hydrate_api_keys()
+    assert settings.anthropic_api_key == hydrated
+    assert (await client.get("/api/config/")).json()["anthropic_api_key_source"] == source
+    resp = await client.patch("/api/config/", json={"anthropic_api_key": "sk-ant-new"})
+    assert resp.status_code == patch_status
 
 
 @pytest.mark.asyncio

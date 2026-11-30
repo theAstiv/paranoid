@@ -30,7 +30,13 @@ from backend.deps.threats import dependency_threats, merge_dependency_threats
 from backend.image.errors import DiagramValidationError
 from backend.image.validation import validate_diagram_set
 from backend.models.dependencies import DependencyContext
-from backend.models.enums import DiagramFormat, Framework, ScoringMethod, StrideCategory
+from backend.models.enums import (
+    AssetType,
+    DiagramFormat,
+    Framework,
+    ScoringMethod,
+    StrideCategory,
+)
 from backend.models.extended import (
     AttackTree,
     CodeContext,
@@ -169,6 +175,11 @@ def _route_dicts(code_context: CodeContext | None) -> list[dict[str, Any]]:
     if code_context is None:
         return []
     return [route.model_dump(mode="json") for route in code_context.routes]
+
+
+def _component_count(assets: AssetsList) -> int:
+    """How many extracted assets are components (type Asset), not external entities."""
+    return sum(1 for asset in assets.assets if asset.type == AssetType.ASSET)
 
 
 def _stamp_iteration(threats: ThreatsList, iteration: int) -> None:
@@ -1108,10 +1119,8 @@ class PipelineRunner:
                         message="Identifying assets and entities...",
                     )
 
-                    assets, assets_provider, fallback_event = await self._call_step(
-                        PipelineStep.EXTRACT_ASSETS,
-                        0,
-                        lambda p: nodes.extract_assets(
+                    def extract(p: LLMProvider) -> Awaitable[AssetsList]:
+                        return nodes.extract_assets(
                             summary=summary.summary,
                             description=description,
                             architecture_diagram=architecture_diagram,
@@ -1122,11 +1131,54 @@ class PipelineRunner:
                             code_summary=code_summary,
                             diagrams=diagrams,
                             with_images=images_supported and p.supports_images,
-                        ),
-                        {"summary": summary.summary, "description": description},
+                        )
+
+                    extract_input = {"summary": summary.summary, "description": description}
+                    assets, assets_provider, fallback_event = await self._call_step(
+                        PipelineStep.EXTRACT_ASSETS, 0, extract, extract_input
                     )
                     if fallback_event:
                         yield fallback_event
+
+                    # BB-34: with no component (non-Entity) assets, no flow endpoint
+                    # can link to a component. Retry once; never loop.
+                    if _component_count(assets) == 0:
+                        yield PipelineEvent(
+                            step=PipelineStep.EXTRACT_ASSETS,
+                            status="info",
+                            message=(
+                                f"Asset extraction found no components "
+                                f"({len(assets.assets)} external entities); retrying once"
+                            ),
+                            data={"warning": "no_component_assets", "retry": True},
+                        )
+                        first_usage = self.last_usage
+                        retry = None
+                        try:
+                            retry, retry_provider, fallback_event = await self._call_step(
+                                PipelineStep.EXTRACT_ASSETS, 0, extract, extract_input
+                            )
+                        except ProviderError as e:
+                            # The first result stands; the run goes on with it.
+                            self._note_refusal(e)
+                            logger.warning("Asset extraction retry failed: %s", e)
+                        else:
+                            if fallback_event:
+                                yield fallback_event
+                            self.last_usage = summarize_usage([*first_usage, *self.last_usage])
+                        if retry is not None and _component_count(retry) > 0:
+                            assets, assets_provider = retry, retry_provider
+                        else:
+                            yield PipelineEvent(
+                                step=PipelineStep.EXTRACT_ASSETS,
+                                status="info",
+                                message=(
+                                    "Asset extraction still found no components; flows "
+                                    "can't be linked to components. Add them in Review "
+                                    "Context, or re-extract."
+                                ),
+                                data={"warning": "no_component_assets", "retry": False},
+                            )
 
                     yield PipelineEvent(
                         step=PipelineStep.EXTRACT_ASSETS,
