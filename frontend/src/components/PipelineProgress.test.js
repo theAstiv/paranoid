@@ -29,6 +29,15 @@ describe('PipelineProgress', () => {
     expect(screen.getByText('10%')).toBeInTheDocument()
   })
 
+  // A7: a Re-run reused the previous version's summary.
+  it('counts a reused summarize as done and marks it', () => {
+    const events = [evt('summarize', 'reused', { message: 'Summary reused from v3' })]
+    render(PipelineProgress, { props: { events, running: true } })
+    expect(screen.getByText('10%')).toBeInTheDocument()
+    expect(screen.getByText('Summary reused from v3')).toBeInTheDocument()
+    expect(screen.getByText('↺')).toBeInTheDocument()
+  })
+
   it('shows 25% after extract_assets completes', () => {
     const events = [
       evt('summarize', 'completed'),

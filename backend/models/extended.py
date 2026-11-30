@@ -502,6 +502,10 @@ class ModelSnapshot(BaseModel):
     comments are the threads on the snapshot's threats (with the author's
     username and display name), kept so a re-run that drops a threat, and its
     comment rows, leaves the discussion readable in the version (A6, D6).
+
+    summary is the run's or extract's system summary, and cache_keys the
+    cache keys of the steps that produced summary and code_summary, by step
+    name. The next Re-run reuses an output whose key still matches (A7, D7).
     """
 
     schema_version: int = 1
@@ -517,6 +521,21 @@ class ModelSnapshot(BaseModel):
     run_config: SnapshotRunConfig = Field(default_factory=SnapshotRunConfig)
     diagrams: list[SnapshotDiagram] = []
     diagrams_hash: str | None = None
+    summary: str | None = None
+    cache_keys: dict[str, str] = {}
+
+
+class ReusableOutputs(BaseModel):
+    """A previous version's summarize / summarize_code outputs, offered to a Re-run (A7).
+
+    The runner reuses an output only when the cache key it computes for the
+    step equals the one stored with that output in ``cache_keys``.
+    """
+
+    from_version: int
+    summary: str | None = None
+    code_summary: CodeSummary | None = None
+    cache_keys: dict[str, str] = {}
 
 
 class ExportConfig(BaseModel):

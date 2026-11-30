@@ -26,7 +26,13 @@ from pydantic import ValidationError
 from backend.config import settings
 from backend.db.connection import db
 from backend.db.gap_utils import decode_gap_summaries
-from backend.models.extended import ModelSnapshot, SnapshotDiagram, SnapshotRunConfig, VersionKind
+from backend.models.extended import (
+    ModelSnapshot,
+    ReusableOutputs,
+    SnapshotDiagram,
+    SnapshotRunConfig,
+    VersionKind,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -46,6 +52,10 @@ class RunOutputs:
     gap_summaries: list[str] = field(default_factory=list)
     code_summary: dict[str, Any] | None = None
     usage_summary: dict[str, Any] | None = None
+    # The system summary and the cache keys of the steps behind summary and
+    # code_summary, for the next Re-run to reuse (A7). Only the run knows them.
+    summary: str | None = None
+    cache_keys: dict[str, str] = field(default_factory=dict)
 
 
 async def _rows(conn: aiosqlite.Connection, sql: str, params: tuple) -> list[dict[str, Any]]:
@@ -172,6 +182,8 @@ async def build_snapshot(
         run_config=run_config,
         diagrams=diagrams,
         diagrams_hash=_diagrams_hash(diagrams),
+        summary=outputs.summary,
+        cache_keys=outputs.cache_keys,
     )
 
 
@@ -338,6 +350,47 @@ async def get_version(model_id: str, number: int) -> dict[str, Any] | None:
         logger.error("Version %d of model %s has an unreadable snapshot", number, model_id)
         raise
     return row
+
+
+async def latest_reusable_outputs(model_id: str) -> ReusableOutputs | None:
+    """The latest version's summary and code summary with their cache keys, for a Re-run (A7).
+
+    Only the newest version is offered, and the key comes from the same
+    snapshot as the output it was computed for, so an output is never paired
+    with another run's key. None when the model has no version, or its
+    latest one holds no cache keys (an imported version, or one written
+    before A7).
+    """
+    async with db.reader() as conn:
+        rows = await _rows(
+            conn,
+            "SELECT number, json_extract(snapshot, '$.summary') AS summary, "
+            "json_extract(snapshot, '$.code_summary') AS code_summary, "
+            "json_extract(snapshot, '$.cache_keys') AS cache_keys "
+            "FROM threat_model_versions WHERE model_id = ? ORDER BY number DESC LIMIT 1",
+            (model_id,),
+        )
+    if not rows:
+        return None
+    row = rows[0]
+    cache_keys = _json_or_none(row["cache_keys"])
+    if not isinstance(cache_keys, dict) or not cache_keys:
+        return None
+    code_summary = _json_or_none(row["code_summary"])
+    try:
+        return ReusableOutputs(
+            from_version=row["number"],
+            summary=row["summary"] if isinstance(row["summary"], str) else None,
+            code_summary=code_summary if isinstance(code_summary, dict) else None,
+            cache_keys=cache_keys,
+        )
+    except ValidationError:
+        logger.warning(
+            "Version %d of model %s has unreadable reusable outputs; not reusing them",
+            row["number"],
+            model_id,
+        )
+        return None
 
 
 async def current_snapshot(model_id: str) -> ModelSnapshot:
