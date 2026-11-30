@@ -30,6 +30,8 @@
   let loading = $state(true)
   let draft = $state('')
   let posting = $state(false)
+  /** @type {HTMLTextAreaElement | undefined} */
+  let composer = $state()
   let editingId = $state(null)
   let editDraft = $state('')
   let replyToId = $state(null)
@@ -95,6 +97,11 @@
     } finally {
       posting = false
     }
+    // Post was disabled while posting (and stays disabled on an empty draft),
+    // so focus fell to <body>: put it back in the box, ready for the next
+    // comment, or to fix this one after an error (BB-99).
+    await tick()
+    composer?.focus()
   }
 
   async function postReply(parentId) {
@@ -238,7 +245,7 @@
       <p class="text-xs text-c-faint mt-5 pt-4 border-t border-c-border">This project is archived; comments are read-only.</p>
     {:else}
     <div class="flex gap-2 mt-5 pt-4 border-t border-c-border">
-      <textarea bind:value={draft} rows="2" placeholder="Add a comment…" aria-label="Add a comment" class="field text-sm flex-1"></textarea>
+      <textarea bind:this={composer} bind:value={draft} rows="2" placeholder="Add a comment…" aria-label="Add a comment" class="field text-sm flex-1"></textarea>
       <button type="button" onclick={post} disabled={posting || !draft.trim()} class="btn-primary text-sm px-4 self-start disabled:opacity-50">
         Post
       </button>

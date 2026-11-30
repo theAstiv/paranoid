@@ -159,3 +159,59 @@ describe('Assignees — picker', () => {
     await waitFor(() => expect(notify).toHaveBeenCalledWith('error', expect.stringContaining('nope')))
   })
 })
+
+describe('Assignees — the picker is a menu (BB-100)', () => {
+  beforeEach(() => {
+    currentUser.set({ is_admin: true })
+    currentProject.set({ id: 'p1', member_role: 'owner' })
+    listProjectMembers.mockResolvedValue([member, member2])
+  })
+
+  async function openPicker() {
+    render(Assignees, { props: { modelId: 'm1', projectId: 'p1' } })
+    await waitFor(() => expect(listAssignees).toHaveBeenCalled())
+    const trigger = screen.getByRole('button', { name: 'Assign a user' })
+    await fireEvent.click(trigger)
+    await screen.findByText('Alice A')
+    return trigger
+  }
+
+  it('reports its state with aria-expanded', async () => {
+    render(Assignees, { props: { modelId: 'm1', projectId: 'p1' } })
+    await waitFor(() => expect(listAssignees).toHaveBeenCalled())
+    const trigger = screen.getByRole('button', { name: 'Assign a user' })
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    await fireEvent.click(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('closes on Escape and refocuses its button', async () => {
+    const trigger = await openPicker()
+
+    await fireEvent.keyDown(window, { key: 'Escape' })
+
+    expect(screen.queryByText('Alice A')).toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('closes when focus leaves it, not when it moves between its items', async () => {
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    try {
+      const trigger = await openPicker()
+      const alice = screen.getByText('Alice A').closest('button')
+      const bob = screen.getByText('Bob B').closest('button')
+
+      await fireEvent.focusOut(alice, { relatedTarget: bob })
+      expect(trigger.getAttribute('aria-expanded')).toBe('true')
+
+      await fireEvent.focusOut(bob, { relatedTarget: outside })
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(screen.queryByText('Bob B')).toBeNull()
+    } finally {
+      outside.remove()
+    }
+  })
+})

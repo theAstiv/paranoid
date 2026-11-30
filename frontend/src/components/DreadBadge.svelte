@@ -49,13 +49,15 @@
     <button
       type="button"
       on:click={() => expanded = !expanded}
+      aria-expanded={expanded}
       class="inline-flex items-center gap-1 font-mono text-[11px] px-2 py-0.5 rounded-chip border transition-colors {dreadChip(score)}">
       DREAD {score}
     </button>
 
     {#if expanded && normalized}
-      <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-      <div class="fixed inset-0 z-10" on:click={() => expanded = false}></div>
+      <!-- Click-outside catcher, a pointer target only: the badge is a
+           disclosure button, so the keyboard closes it with the same button. -->
+      <div class="fixed inset-0 z-10" aria-hidden="true" on:click={() => expanded = false}></div>
       <div class="absolute bottom-full left-0 mb-2 z-20 bg-c-panel border border-c-border rounded-panel shadow-xl p-3 w-48 animate-pop-in">
         <p class="font-mono text-[10px] font-semibold text-c-muted mb-2 uppercase tracking-wide">DREAD breakdown</p>
         <dl class="space-y-1.5">

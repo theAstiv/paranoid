@@ -27,6 +27,7 @@
   } from './lib/stores.js'
   import { getConfig, fetchMe, logout, listProjects, createProject, listNotifications, markAllNotificationsRead, markNotificationRead } from './lib/api.js'
   import { canEditProject, initials, relativeTime } from './lib/utils.js'
+  import { focusLeft } from './lib/focus.js'
   import { isKnownRoute, notificationPath, pageTitle, screenLabel as screenLabelFor } from './lib/navigation.js'
 
   const routes = {
@@ -93,6 +94,21 @@
     if (!open) return
     menuOpen.set(null)
     document.querySelector(`[data-menu-trigger="${open}"]`)?.focus()
+  }
+
+  // Tabbing out of an open menu closes it, so it doesn't stay drawn over the
+  // link that now has focus (BB-100). The listener sits on the element that
+  // holds both the trigger and the menu.
+  function closeOnFocusOut(name) {
+    return (event) => {
+      if (get(menuOpen) === name && focusLeft(event)) menuOpen.set(null)
+    }
+  }
+
+  // The skip link can't use its hash: the router would read "#content" as a
+  // route and show the not-found page (BB-108).
+  function skipToContent() {
+    document.getElementById('content')?.focus()
   }
 
   // The `autofocus` attribute is flagged because it is disorienting on page
@@ -214,11 +230,11 @@
 
 <svelte:window on:keydown={handleKeydown} />
 
-<!-- Full-bleed backdrop: closes any open overlay -->
+<!-- Full-bleed backdrop: closes any open overlay on a click outside it. It is
+     a pointer target only, so it is hidden from assistive tech; the keyboard
+     closes a menu with Escape or by tabbing out of it (BB-100). -->
 {#if $menuOpen}
-  <!-- svelte-ignore a11y-click-events-have-key-events -->
-  <!-- svelte-ignore a11y-no-static-element-interactions -->
-  <div class="fixed inset-0 z-40" on:click={closeMenu}></div>
+  <div class="fixed inset-0 z-40" aria-hidden="true" on:click={closeMenu}></div>
 {/if}
 
 {#if isStandalone}
@@ -227,6 +243,11 @@
 {:else}
   <!-- App shell: sidebar + topbar + content -->
   <div class="flex min-h-screen bg-c-bg text-c-text">
+
+    <!-- Skip link: the first tab stop, hidden until focused (BB-108) -->
+    <a href="#content" on:click|preventDefault={skipToContent}
+      class="sr-only focus:not-sr-only btn-primary focus:fixed focus:top-3 focus:left-3 focus:z-[60]"
+    >Skip to content</a>
 
     <!-- ── Sidebar ──────────────────────────────────────────────────────── -->
     <aside class="fixed inset-y-0 left-0 {$menuOpen === 'project' || $menuOpen === 'user' ? 'z-50' : 'z-30'} flex flex-col w-[264px] bg-c-sidebar border-r border-c-border-soft">
@@ -254,7 +275,7 @@
       </div>
 
       <!-- Project switcher -->
-      <div class="px-3 pt-3 pb-2 flex-shrink-0">
+      <div class="px-3 pt-3 pb-2 flex-shrink-0" on:focusout={closeOnFocusOut('project')}>
         <button
           on:click={() => toggleMenu('project')}
           data-menu-trigger="project"
@@ -520,7 +541,7 @@
       {/if}
 
       <!-- User chip -->
-      <div class="border-t border-c-divider px-3 py-2 flex-shrink-0 relative">
+      <div class="border-t border-c-divider px-3 py-2 flex-shrink-0 relative" on:focusout={closeOnFocusOut('user')}>
         <button
           on:click={() => toggleMenu('user')}
           data-menu-trigger="user"
@@ -625,7 +646,7 @@
           </div>
 
           <!-- Notification bell -->
-          <div class="relative">
+          <div class="relative" on:focusout={closeOnFocusOut('notif')}>
             <button
               on:click={() => toggleMenu('notif')}
               data-menu-trigger="notif"
@@ -723,7 +744,8 @@
       </div>
 
       <!-- Page content -->
-      <main class="flex-1">
+      <!-- tabindex -1: the skip link moves focus here; it is not a tab stop -->
+      <main id="content" tabindex="-1" class="flex-1 focus:outline-none">
         <Router {routes} />
       </main>
     </div>
