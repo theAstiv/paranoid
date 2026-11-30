@@ -47,7 +47,7 @@ Create a new threat model record (without running the pipeline). Returns `403` w
 
 ### `GET /api/models/{id}`
 
-Get a threat model with its threats, assets, flows, and trust boundaries. `usage` is the last run's token report (`RunUsage`) plus every attack-tree and test-case Generate call made on the model: a run replaces the previous run's steps but keeps the Generate steps, and recomputes `by_model`, `total_tokens` and the fast-model share over both. `refusal_count` includes the Generate refusals, which are also in `generate_refusal_count`. `active_run` is `{kind, started_at}` while a run (`kind: "run"`) or extraction (`"extract"`) is in progress, else `null`; `last_run_failure` says why a failed model's last run failed.
+Get a threat model with its threats, assets, flows, and trust boundaries. `usage` is the last run's token report (`RunUsage`) plus every attack-tree and test-case Generate call made on the model: a run replaces the previous run's steps but keeps the Generate steps, and recomputes `by_model`, `total_tokens` and the fast-model share over both. `refusal_count` includes the Generate refusals, which are also in `generate_refusal_count`. `active_run` is `{kind, started_at}` while a run (`kind: "run"`) or extraction (`"extract"`) is in progress, else `null`; `last_run_failure` says why a failed model's last run failed. `context_stale` is `true` when the description, stored assumptions, diagrams or code have changed since the context was extracted (see [stale context](#post-apimodelsidrun)); Results' Re-run asks "Re-extract?" first then.
 
 ### `GET /api/models/{id}/active-run`
 
@@ -107,13 +107,23 @@ data: {"step": "complete", "status": "completed", "total_threats": 23}
 
 The event's `message` ends with "· carried N review decisions from vM" when `decisions` > 0. `carried_review` is absent on a model's first run, which has no version to carry from.
 
+**Reused summaries.** Every LLM step records a cache key in `pipeline_runs.cache_key`: a hash of its inputs, the version of its prompt modules (a digest of their source), the provider, model and effort it ran on, the temperature and the diagrams. A run of a model that has versions passes the latest version's summary and code summary in, with the keys they were made under (saved in the version's `snapshot.summary` and `snapshot.cache_keys`). When `summarize` or `summarize_code` would run under the same key, the output is reused instead of calling the LLM, and the step's event has `status: "reused"` and `data.from_version`:
+
+```
+data: {"step": "summarize", "status": "reused", "message": "Summary reused from v3: ...", "data": {"from_version": 3, "summary": "..."}}
+```
+
+A changed description, assumptions, code context, diagram, provider, model, effort, temperature or prompt module recomputes the step. A run whose provider went offline saves no summary to reuse. The threat loop is never reused.
+
+**Stale context.** The model records what its context was extracted from: the description, the assumptions, the stored diagrams and the code source with the commit it was indexed at. A run that reuses the stored context checks those inputs first. If they changed (an edited description, other assumptions, a saved context-diagram edit, the code source re-indexed at a new commit or deleted), the stream carries `{"step": "extract_assets", "status": "warning", "data": {"warning": "stale_context"}}` before the pipeline starts; the run still uses the stored context. `POST /extract` regenerates the context and clears the warning. Models extracted before 1.7 have no record and never warn.
+
 ### `GET /api/models/{id}/context`
 
 Get extracted context (assets, flows, trust boundaries) for editing before or after a run.
 
 ### `POST /api/models/{id}/extract`
 
-Re-run only the extraction steps (summarize, extract_assets, extract_flows) without regenerating threats. Reuses the model's stored diagrams. It doesn't run dependency analysis and keeps the stored dependency scans for the next run. Context rows the user added or edited are kept; the rest, and all threats, are replaced only once the new extraction has produced its flows. Comments on the replaced assets and flows are deleted with them. Threat comments are kept for the next run, which moves them to the matching new threats (see *Carried review decisions* above). Returns an SSE stream, same as `/run`, and like `/run` it is a background task the stream only follows: closing the stream doesn't stop it, and `GET /api/models/{id}/run/events` follows it from its start. `409` if the model already has a run or an extraction in progress. Rate-limited to 20 requests per minute per client IP (shared with `/analyze` below and the attack-tree / test-case generators); over the limit returns `429` with `Retry-After`.
+Re-run only the extraction steps (summarize, extract_assets, extract_flows) without regenerating threats. Reuses the model's stored diagrams and assumptions (it read no assumptions before 1.7), and never reuses an earlier summary. It doesn't run dependency analysis and keeps the stored dependency scans for the next run. Context rows the user added or edited are kept; the rest, and all threats, are replaced only once the new extraction has produced its flows. Comments on the replaced assets and flows are deleted with them. Threat comments are kept for the next run, which moves them to the matching new threats (see *Carried review decisions* above). Returns an SSE stream, same as `/run`, and like `/run` it is a background task the stream only follows: closing the stream doesn't stop it, and `GET /api/models/{id}/run/events` follows it from its start. `409` if the model already has a run or an extraction in progress. Rate-limited to 20 requests per minute per client IP (shared with `/analyze` below and the attack-tree / test-case generators); over the limit returns `429` with `Retry-After`.
 
 ### `POST /api/models/{id}/analyze`
 

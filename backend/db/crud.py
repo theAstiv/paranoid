@@ -1692,12 +1692,14 @@ async def create_pipeline_run(
     output_tokens: int | None = None,
     cache_read_tokens: int | None = None,
     cache_write_tokens: int | None = None,
+    cache_key: str | None = None,
 ) -> str:
     """Create a pipeline run audit record.
 
     ``tokens_used`` is the total (input + output + cache) for callers that
     only want one number; the four per-kind columns are optional detail
-    filled in by the runner's usage-accounting wiring.
+    filled in by the runner's usage-accounting wiring. ``cache_key`` is the
+    step's full cache key (``PipelineRunner._cache_key``, Phase 2 A7).
     """
     run_id = generate_id()
     now = now_iso()
@@ -1708,8 +1710,9 @@ async def create_pipeline_run(
         INSERT INTO pipeline_runs (
             id, model_id, iteration, step, input_hash, output_hash,
             provider, tokens_used, duration_ms, created_at,
-            model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+            cache_key
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             run_id,
@@ -1727,6 +1730,7 @@ async def create_pipeline_run(
             output_tokens,
             cache_read_tokens,
             cache_write_tokens,
+            cache_key,
         ),
     )
     await conn.commit()

@@ -5,9 +5,13 @@ and emits server-sent events for real-time progress tracking.
 """
 
 import asyncio
+import functools
 import hashlib
+import importlib
+import inspect
 import json
 import logging
+import pkgutil
 import time
 from collections import Counter
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -18,6 +22,7 @@ from typing import Any, Literal, get_args
 
 from pydantic import BaseModel
 
+from backend import __version__
 from backend.config import settings
 from backend.dedup import deduplicate_threats
 from backend.deps.analyze import analyze_manifest
@@ -32,7 +37,13 @@ from backend.models.enums import (
     ScoringMethod,
     StrideCategory,
 )
-from backend.models.extended import AttackTree, CodeContext, DiagramData, TestSuite
+from backend.models.extended import (
+    AttackTree,
+    CodeContext,
+    DiagramData,
+    ReusableOutputs,
+    TestSuite,
+)
 from backend.models.state import AssetsList, FlowsList, SummaryState, ThreatsList
 from backend.models.usage import StepRun
 from backend.pipeline import nodes
@@ -94,6 +105,69 @@ def _hash_value(value: Any) -> str:
     else:
         payload = value
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _diagram_digests(diagrams: list[DiagramData] | None) -> list[str]:
+    """One fingerprint per diagram (format, name and content), in run order."""
+    digests = []
+    for d in diagrams or []:
+        content = d.mermaid_source if d.format == DiagramFormat.MERMAID else d.base64_data
+        payload = f"{d.format.value}\0{d.name}\0{content or ''}"
+        digests.append(hashlib.sha256(payload.encode()).hexdigest())
+    return digests
+
+
+# The modules whose source makes up a step's prompt: the template and the node
+# that assembles the request. Steps not listed here hash every prompt and node
+# module, which can only cost a recompute, never a wrong reuse.
+_STEP_PROMPT_MODULES: dict[str, tuple[str, ...]] = {
+    "summarize": (
+        "backend.pipeline.prompts.stride",
+        "backend.pipeline.nodes.summary",
+        "backend.pipeline.nodes.helpers",
+    ),
+    "summarize_code": (
+        "backend.pipeline.prompts.code_summary",
+        "backend.pipeline.nodes.summary",
+        "backend.pipeline.nodes.helpers",
+    ),
+}
+_PROMPT_PACKAGES = ("backend.pipeline.prompts", "backend.pipeline.nodes")
+
+
+@functools.cache
+def _module_digest(module_name: str) -> str:
+    """sha256 of a module's source, with line endings normalised."""
+    module = importlib.import_module(module_name)
+    try:
+        source = inspect.getsource(module)
+    except (OSError, TypeError):
+        # No source to read (a frozen build): the release stands in for it.
+        source = f"paranoid {__version__}"
+    return hashlib.sha256(source.replace("\r\n", "\n").encode()).hexdigest()
+
+
+@functools.cache
+def _all_prompt_modules() -> tuple[str, ...]:
+    names = []
+    for package_name in _PROMPT_PACKAGES:
+        package = importlib.import_module(package_name)
+        names.append(package_name)
+        names.extend(
+            f"{package_name}.{info.name}" for info in pkgutil.iter_modules(package.__path__)
+        )
+    return tuple(sorted(names))
+
+
+def _prompt_version(step: str) -> str:
+    """The version of a step's prompt: a digest of the modules that build it.
+
+    Any edit to the template or to the node's request assembly changes it, so
+    a cached output is never reused under a prompt it wasn't produced by.
+    """
+    modules = _STEP_PROMPT_MODULES.get(step) or _all_prompt_modules()
+    joined = "\n".join(f"{name}={_module_digest(name)}" for name in modules)
+    return hashlib.sha256(joined.encode()).hexdigest()
 
 
 def _route_dicts(code_context: CodeContext | None) -> list[dict[str, Any]]:
@@ -384,6 +458,65 @@ class PipelineRunner:
         # the bench harness and the UI can tell a refusal apart from any
         # other provider failure.
         self._refusal_count = 0
+        # Cache keys (Phase 2 A7, D7). The diagram digests are set by run()
+        # once the diagram set is validated; last_cache_key is the key of the
+        # most recent recorded call, on the provider that actually ran it;
+        # _output_keys holds the keys of the summary and code summary this run
+        # produced or reused, for the version's snapshot.
+        self._diagram_digests: list[str] = []
+        self.last_cache_key: str | None = None
+        self._output_keys: dict[str, str] = {}
+
+    def _cache_key(
+        self, step: "PipelineStep", inputs: Any, provider: LLMProvider | None = None
+    ) -> str:
+        """A step's full cache key: its inputs plus everything else that shapes the output.
+
+        Hashes the inputs with the prompt-module version, the provider, model
+        and effort the step runs on (``provider``, else the one it is routed
+        to), the temperature and the run's diagram digests. ``input_hash`` in
+        pipeline_runs is the inputs alone and is kept as it is.
+        """
+        provider = provider or self._provider_for(step)
+        payload = {
+            "step": step.value,
+            "inputs": _hash_value(inputs),
+            "prompt_version": _prompt_version(step.value),
+            "provider": provider.name,
+            "model": provider.model,
+            "effort": getattr(provider, "effort", None),
+            "temperature": self.config.temperature,
+            "diagrams": self._diagram_digests,
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+
+    def _can_reuse(
+        self, step: "PipelineStep", key_inputs: Any, reusable: ReusableOutputs | None
+    ) -> bool:
+        """True when the previous version's output of ``step`` was made under this run's key."""
+        if reusable is None:
+            return False
+        stored = reusable.cache_keys.get(step.value)
+        output = reusable.summary if step == PipelineStep.SUMMARIZE else reusable.code_summary
+        if not stored or output is None:
+            return False
+        key = self._cache_key(step, key_inputs)
+        if key != stored:
+            return False
+        self._output_keys[step.value] = key
+        return True
+
+    def _reusable_event_data(self, summary: SummaryState) -> dict[str, Any]:
+        """The COMPLETE event's ``summary`` and ``cache_keys``, saved in the version's snapshot.
+
+        The summary is left out when no summarize step produced it (the
+        provider was offline and the description stood in).
+        """
+        keys = dict(self._output_keys)
+        return {
+            "summary": summary.summary if PipelineStep.SUMMARIZE.value in keys else None,
+            "cache_keys": keys,
+        }
 
     def _note_refusal(self, e: ProviderError) -> None:
         """Increment the refusal counter exactly once per distinct
@@ -422,6 +555,7 @@ class PipelineRunner:
         iteration: int,
         build_coro: Callable[[LLMProvider], Awaitable[Any]],
         input_value: Any,
+        key_inputs: Any = None,
     ) -> tuple[Any, LLMProvider, "PipelineEvent | None"]:
         """Run a node on the provider routed for `step`, falling back to the
         main provider if the fast model fails.
@@ -430,11 +564,14 @@ class PipelineRunner:
         None unless the fast model raised a ProviderError and the retry on
         main succeeded — the caller yields it as an "info" PipelineEvent
         before the step's normal "completed" event.
+
+        key_inputs: what the step's cache key hashes, when the audit's
+        input_value leaves inputs out; defaults to input_value.
         """
         provider = self._provider_for(step)
         try:
             result = await self._instrument(
-                step, iteration, provider, build_coro(provider), input_value
+                step, iteration, provider, build_coro(provider), input_value, key_inputs
             )
             return result, provider, None
         except ProviderError as e:
@@ -457,7 +594,7 @@ class PipelineRunner:
                 message += "; fast routing disabled for the rest of this run"
             fallback_event = PipelineEvent(step=step, status="info", message=message)
             result = await self._instrument(
-                step, iteration, self.provider, build_coro(self.provider), input_value
+                step, iteration, self.provider, build_coro(self.provider), input_value, key_inputs
             )
             return result, self.provider, fallback_event
 
@@ -468,6 +605,7 @@ class PipelineRunner:
         provider: LLMProvider,
         coro: Any,
         input_value: Any,
+        key_inputs: Any = None,
     ) -> Any:
         """Run a node coroutine inside a usage-collection scope and record a
         pipeline_runs audit row — on failure too (any exception, not just
@@ -485,7 +623,7 @@ class PipelineRunner:
                 self.last_usage = summarize_usage(records)
             finally:
                 await self._record_step(
-                    step, iteration, provider, status, t0, input_value, result, records
+                    step, iteration, provider, status, t0, input_value, result, records, key_inputs
                 )
         return result
 
@@ -499,6 +637,7 @@ class PipelineRunner:
         input_value: Any,
         output_value: Any,
         records: list,
+        key_inputs: Any = None,
     ) -> None:
         """Append a StepRun and, when ``self.persist_usage`` is set, persist it
         to pipeline_runs. Persistence is non-fatal — a DB error here must
@@ -523,6 +662,11 @@ class PipelineRunner:
             usage=model_usage,
         )
         self._step_runs.append(step_run)
+        # On the provider that actually ran the call: a fast-model failure
+        # retried on main is keyed to main.
+        self.last_cache_key = self._cache_key(
+            step, input_value if key_inputs is None else key_inputs, provider
+        )
         if not self.persist_usage:
             return
         from backend.db.connection import db  # local import: mirrors the RAG project-id
@@ -547,6 +691,7 @@ class PipelineRunner:
                 output_tokens=sum(u.output_tokens for u in model_usage) or None,
                 cache_read_tokens=sum(u.cache_read_tokens for u in model_usage) or None,
                 cache_write_tokens=sum(u.cache_write_tokens for u in model_usage) or None,
+                cache_key=self.last_cache_key,
             )
         except Exception:
             logger.warning(
@@ -579,6 +724,7 @@ class PipelineRunner:
         dependency_manifest: dict | None = None,
         dependency_lockfile: dict | None = None,
         dependency_source_mode: str = "npm",
+        reusable: ReusableOutputs | None = None,
     ) -> AsyncGenerator[PipelineEvent, None]:
         """Run the complete threat modeling pipeline with SSE events.
 
@@ -609,6 +755,9 @@ class PipelineRunner:
                 dependency_manifest versions.
             dependency_source_mode: "npm" | "github" | "both" — which source(s)
                 to fetch and scan each direct dependency with.
+            reusable: A previous version's summary and code summary with their
+                cache keys (a Re-run). A step whose cache key matches reuses the
+                output instead of calling the LLM, and emits status "reused".
 
         Yields:
             PipelineEvent for each step and iteration
@@ -638,6 +787,8 @@ class PipelineRunner:
                     message=f"Invalid diagram set: {e}",
                 )
                 return
+        self._diagram_digests = _diagram_digests(diagrams)
+        self._output_keys = {}
 
         # Image support is per provider instance (Ollama never sends images;
         # Bedrock decides per model — see BedrockProvider.supports_images).
@@ -832,12 +983,27 @@ class PipelineRunner:
                     message="Generating system summary...",
                 )
 
-                # Run summarize; extract code summary deterministically if code available.
-                # The LLM-backed summarize_code() is replaced by _deterministic_code_summary()
-                # to save one API call per run. Pattern matching covers the security-relevant
-                # signals (tech stack, entry points, auth patterns, anti-patterns) without
-                # the token cost of a second LLM call at this stage.
-                if code_context:
+                # Summarize, then the code summary if there is code context. A
+                # Re-run reuses either output from the previous version when its
+                # cache key still matches (Phase 2 A7, D7).
+                summarize_key_inputs = {
+                    "description": description,
+                    "assumptions": assumptions,
+                    "architecture_diagram": architecture_diagram,
+                    "code_context": code_context,
+                }
+                if self._can_reuse(PipelineStep.SUMMARIZE, summarize_key_inputs, reusable):
+                    summary = SummaryState(summary=reusable.summary)
+                    yield PipelineEvent(
+                        step=PipelineStep.SUMMARIZE,
+                        status="reused",
+                        message=(
+                            f"Summary reused from v{reusable.from_version}: its inputs, "
+                            "prompt and model are unchanged"
+                        ),
+                        data={"from_version": reusable.from_version, "summary": summary.summary},
+                    )
+                else:
                     summary, summarize_provider, fallback_event = await self._call_step(
                         PipelineStep.SUMMARIZE,
                         0,
@@ -852,7 +1018,10 @@ class PipelineRunner:
                             temperature=self.config.temperature,
                         ),
                         {"description": description, "assumptions": assumptions},
+                        summarize_key_inputs,
                     )
+                    if self.last_cache_key:
+                        self._output_keys[PipelineStep.SUMMARIZE.value] = self.last_cache_key
                     if fallback_event:
                         yield fallback_event
 
@@ -867,6 +1036,26 @@ class PipelineRunner:
                         },
                     )
 
+                code_summary = None
+                if code_context and self._can_reuse(
+                    PipelineStep.SUMMARIZE_CODE, code_context, reusable
+                ):
+                    code_summary = reusable.code_summary
+                    yield PipelineEvent(
+                        step=PipelineStep.SUMMARIZE_CODE,
+                        status="reused",
+                        message=(
+                            f"Code analysis reused from v{reusable.from_version}: the code "
+                            "context, prompt and model are unchanged"
+                        ),
+                        data={
+                            "from_version": reusable.from_version,
+                            "tech_stack": code_summary.tech_stack,
+                            "entry_points": code_summary.entry_points,
+                            "code_summary": code_summary,
+                        },
+                    )
+                elif code_context:
                     yield PipelineEvent(
                         step=PipelineStep.SUMMARIZE_CODE,
                         status="started",
@@ -895,6 +1084,8 @@ class PipelineRunner:
                         ),
                         code_context,
                     )
+                    if self.last_cache_key:
+                        self._output_keys[PipelineStep.SUMMARIZE_CODE.value] = self.last_cache_key
                     if fallback_event:
                         yield fallback_event
 
@@ -907,36 +1098,6 @@ class PipelineRunner:
                             "entry_points": code_summary.entry_points,
                             "code_summary": code_summary,
                             "model": summarize_code_provider.model,
-                            "usage": [u.model_dump() for u in self.last_usage],
-                        },
-                    )
-                else:
-                    summary, summarize_provider, fallback_event = await self._call_step(
-                        PipelineStep.SUMMARIZE,
-                        0,
-                        lambda p: nodes.summarize(
-                            description=description,
-                            architecture_diagram=architecture_diagram,
-                            assumptions=assumptions,
-                            code_context=None,
-                            provider=p,
-                            diagrams=diagrams,
-                            with_images=images_supported and p.supports_images,
-                            temperature=self.config.temperature,
-                        ),
-                        {"description": description, "assumptions": assumptions},
-                    )
-                    code_summary = None
-                    if fallback_event:
-                        yield fallback_event
-
-                    yield PipelineEvent(
-                        step=PipelineStep.SUMMARIZE,
-                        status="completed",
-                        message=f"Summary generated: {len(summary.summary)} chars",
-                        data={
-                            "summary": summary.summary,
-                            "model": summarize_provider.model,
                             "usage": [u.model_dump() for u in self.last_usage],
                         },
                     )
@@ -1095,6 +1256,7 @@ class PipelineRunner:
                             "asset_count": len(assets.assets),
                             "flow_count": len(flows.data_flows),
                             "boundary_count": len(flows.trust_boundaries),
+                            **self._reusable_event_data(summary),
                         },
                     )
                     return
@@ -1136,6 +1298,8 @@ class PipelineRunner:
                 provider_failed = True
                 stopped_reason = "provider_offline"
                 summary = SummaryState(summary=description)
+                # The description stands in for the summary: nothing to reuse.
+                self._output_keys.pop(PipelineStep.SUMMARIZE.value, None)
                 assets = AssetsList(assets=[])
                 flows = FlowsList(data_flows=[], trust_boundaries=[], threat_sources=[])
                 logger.warning("Provider unavailable during pre-loop steps: %s", e)
@@ -1914,6 +2078,7 @@ class PipelineRunner:
                     "routes": _route_dicts(code_context) if code_summary is not None else None,
                     "dependency_context": dependency_context,
                     "usage": run_usage.model_dump(),
+                    **self._reusable_event_data(summary),
                 },
             )
             logger.info(
@@ -2037,6 +2202,7 @@ async def run_pipeline_for_model(
     persist_usage: bool = False,
     step_models: dict[PipelineStep, StepModelChoice] | None = None,
     scoring_method: ScoringMethod = "dread",
+    reusable: ReusableOutputs | None = None,
 ) -> AsyncGenerator[PipelineEvent, None]:
     """Convenience function to run pipeline for a threat model.
 
@@ -2076,6 +2242,8 @@ async def run_pipeline_for_model(
         scoring_method: "dread" | "cvss" | "both". Default "dread" — no
             behaviour change unless the caller passes the model's stored
             scoring_method (see Threat Model record).
+        reusable: The previous version's summary and code summary with their
+            cache keys; reused where this run's key matches (a Re-run, A7).
 
     Yields:
         PipelineEvent for progress tracking
@@ -2126,5 +2294,6 @@ async def run_pipeline_for_model(
         dependency_manifest=dependency_manifest,
         dependency_lockfile=dependency_lockfile,
         dependency_source_mode=dependency_source_mode,
+        reusable=reusable,
     ):
         yield event

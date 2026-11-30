@@ -30,6 +30,7 @@ from backend.code.context_link import (
 )
 from backend.config import settings
 from backend.db import (
+    context_inputs,
     crud,
     crud_activity,
     crud_live_runs,
@@ -86,7 +87,13 @@ from backend.models.enums import (
     ThreatStatus,
     is_valid_model_status_transition,
 )
-from backend.models.extended import CodeContext, DiagramData, SnapshotRunConfig, VersionKind
+from backend.models.extended import (
+    CodeContext,
+    DiagramData,
+    ReusableOutputs,
+    SnapshotRunConfig,
+    VersionKind,
+)
 from backend.models.state import (
     Asset,
     AssetsList,
@@ -580,6 +587,8 @@ async def get_model(
         latest = await crud_live_runs.get_latest_run("model", model_id)
         if latest is not None and latest["status"] in ("failed", "interrupted"):
             record["last_run_failure"] = await crud_live_runs.get_last_failure_message(latest["id"])
+    # Results' Re-run asks "Re-extract?" first when this is true (A7).
+    record["context_stale"] = await context_inputs.try_is_context_stale(record)
     return JSONResponse(content=record)
 
 
@@ -711,6 +720,25 @@ async def _stored_context(model_id: str) -> tuple[AssetsList | None, FlowsList |
         threat_sources=[],
     )
     return assets, flows
+
+
+STALE_CONTEXT_MESSAGE = (
+    "Description, diagrams or code changed since the context was extracted. This run "
+    "uses the stored context; Re-extract (Edit Context) to regenerate it."
+)
+
+
+async def _try_reusable_outputs(model_id: str) -> ReusableOutputs | None:
+    """The latest version's reusable summaries (A7); None, logged, if they can't be read."""
+    try:
+        return await versions.latest_reusable_outputs(model_id)
+    except aiosqlite.Error:
+        logger.warning(
+            "Could not read the reusable outputs of model %s; recomputing them",
+            model_id,
+            exc_info=True,
+        )
+        return None
 
 
 @asynccontextmanager
@@ -891,15 +919,20 @@ async def _persist_pipeline_event(
             assets = await crud.list_assets(model_id)
             flows = await crud.list_flows(model_id)
 
+        # The system summary and its cache keys, for the next Re-run to reuse (A7).
+        reusable_summary = event.data.get("summary")
+        cache_keys = event.data.get("cache_keys") or {}
         if version_kind == "extract":
             # An extract clears the threats; the old gaps and summaries describe them.
-            outputs = versions.RunOutputs()
+            outputs = versions.RunOutputs(summary=reusable_summary, cache_keys=cache_keys)
         else:
             cs = event.data.get("code_summary")
             outputs = versions.RunOutputs(
                 gap_summaries=[str(g) for g in event.data.get("gaps") or []],
                 code_summary=cs.model_dump(mode="json") if hasattr(cs, "model_dump") else cs,
                 usage_summary=event.data.get("usage"),
+                summary=reusable_summary,
+                cache_keys=cache_keys,
             )
 
         # A run carries the review decisions of the version it replaces (A6).
@@ -1230,6 +1263,10 @@ async def run_pipeline(
         seeded_assets: AssetsList | None = None
         seeded_flows: FlowsList | None = None
         reused_scans: DependencyContext | None = None
+        context_stale = False
+        # The latest version's summary and code summary, reused by the runner
+        # where their cache keys still match (A7).
+        reusable = await _try_reusable_outputs(model_id)
         # Inside a guard: a failure here used to leave the model 'pending' or
         # 'in_progress' with no task behind it.
         try:
@@ -1238,6 +1275,11 @@ async def run_pipeline(
             # new input for the extraction. Re-extract regenerates it.
             if not uploaded_diagrams and source_row is None:
                 seeded_assets, seeded_flows = await _stored_context(model_id)
+            if seeded_assets is not None:
+                # Warn when that context came from other inputs (A7).
+                context_stale = await context_inputs.try_is_context_stale(
+                    record, parsed_assumptions
+                )
             # No manifest sent: reuse the scans the last run saved (BB-82).
             if settings.deps_analysis_enabled and dependency_manifest_dict is None:
                 scans = await crud.list_dependency_scans(model_id)
@@ -1295,6 +1337,14 @@ async def run_pipeline(
                     f"Reusing the last run's dependency analysis "
                     f"({len(reused_scans.packages)} package(s)); send a manifest to re-scan."
                 ),
+            ).to_sse_format()
+
+        if context_stale:
+            yield PipelineEvent(
+                step=PipelineStep.EXTRACT_ASSETS,
+                status="warning",
+                message=STALE_CONTEXT_MESSAGE,
+                data={"warning": "stale_context"},
             ).to_sse_format()
 
         skipped_stored_diagrams: list[dict[str, str]] = []
@@ -1411,6 +1461,7 @@ async def run_pipeline(
                     dependency_source_mode=deps_source_mode,
                     persist_usage=True,  # model_id already names a saved threat_models row
                     scoring_method=record.get("scoring_method") or "dread",
+                    reusable=reusable,
                 ):
                     await _persist_pipeline_event(
                         model_id,
@@ -1421,6 +1472,18 @@ async def run_pipeline(
                         ),
                         created_by=created_by,
                     )
+                    if (
+                        seeded_assets is None
+                        and event.step == PipelineStep.EXTRACT_FLOWS
+                        and event.status == "completed"
+                    ):
+                        # This run extracted the context: remember from what (A7).
+                        await context_inputs.try_record_extraction_inputs(
+                            model_id,
+                            record["description"],
+                            parsed_assumptions,
+                            code_source_id if code_context is not None else None,
+                        )
                     yield event.to_sse_format()
 
             await crud.update_threat_model_status(model_id, ModelStatus.COMPLETED.value)
@@ -1894,6 +1957,9 @@ async def extract_model_context(
     created_by = (user or {}).get("id")
     has_ai = record.get("has_ai_components")
     has_ai = None if has_ai is None else bool(has_ai)
+    # The stored assumptions, which a Re-run sends back: the extraction reads
+    # them, and the stale-context check compares against them (A7).
+    stored_assumptions = context_inputs.decode_assumptions(record.get("assumptions"))
 
     async def extract_events() -> AsyncGenerator[str, None]:
         held: list[PipelineEvent] = []
@@ -1931,6 +1997,7 @@ async def extract_model_context(
                     framework=framework,
                     provider=provider,
                     fast_provider=fast_provider,
+                    assumptions=stored_assumptions or None,
                     diagrams=run_diagrams or None,
                     max_iterations=max_iterations,
                     temperature=temperature,
@@ -1971,6 +2038,10 @@ async def extract_model_context(
                                 ).to_sse_format()
                                 return
                             replaced = True
+                            # Re-extract reads no code: the context no longer comes from any.
+                            await context_inputs.try_record_extraction_inputs(
+                                model_id, record["description"], stored_assumptions, None
+                            )
                             for held_event in held:
                                 await _persist_pipeline_event(model_id, held_event)
                     await _persist_pipeline_event(

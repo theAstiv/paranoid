@@ -7,8 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Upgrading:** migration 0024 adds `pipeline_runs.cache_key` and `threat_models.context_input_hash` (both NULL for existing rows).
+
+### Added
+
+- **Incremental re-runs** (Phase 2 A7, D7) — every LLM step's `pipeline_runs` row gets a full cache key: its inputs plus the prompt-module version (a digest of the prompt and node source), provider, model, effort, temperature and diagram hashes; the existing `input_hash` is unchanged. Each version's snapshot keeps the system summary and the keys behind it and the code summary. A Re-run reuses the latest version's summary and code summary when the key still matches and emits `status: "reused"` with `data.from_version` (the progress log shows "↺ … reused from vN"); any change to the inputs, model, temperature, prompts or diagrams recomputes them
+- **Stale-context warning** (Phase 2 A7) — the model records what its context was extracted from (description, assumptions, stored diagrams, and the code source with its indexed commit) whenever a run extracts it or it is Re-extracted. When those inputs have changed, `GET /api/models/{id}` returns `context_stale: true`, Results' Re-run asks "Re-extract the context first?" (Edit Context → Re-extract / Re-run anyway / Cancel), and a Re-run on the stored context carries a `stale_context` warning event. Models extracted before the upgrade never warn
+
 ### Changed
 
+- **Re-extract reads the stored assumptions** — `POST /api/models/{id}/extract` passed no assumptions to the extraction steps, unlike the first run; it now passes the model's stored ones, so the context it produces matches what a Re-run compares against
 - **A key set only in `.env` is read-only** (BB-77, D12) — the Settings page and `PATCH /api/config` treated an `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` from `.env` as replaceable, and once one was saved the database copy won over `.env` at the next startup. Now a key from `.env` is handled like one from the process environment: `PATCH` answers `400`, the startup doesn't load a saved copy over it, and the source shows as `env`. The config routes and the startup share one test (`backend.config.env_key_source`). A key that is only in memory, with no environment, `.env` or saved copy behind it, is no longer reported as `env`
 
 ### Fixed
@@ -16,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A run no longer drops the Generate usage** — a completed run or extraction replaced the model's `usage_summary`, so the tokens of attack trees and test cases generated since the last run were lost from the Results page. The run's report now keeps those Generate steps (and their refusals, counted in the new `generate_refusal_count`) and recomputes the per-model totals and the fast-model share over both. Merging the same run twice changes nothing. The CLI saves its usage the same way
 - **Re-extract deletes the comments on the context it replaces** — comments on regenerated assets and flows were left pointing at deleted rows. Threat comments are still kept for the next run, which carries them to the matching threats (A6)
 - **Asset extraction with no components is retried once** (BB-34) — when the extractor returns only external entities, no flow endpoint can be linked to a component. The run and Re-extract now say so in an `extract_assets` `info` event and retry the extraction once, keeping the first result if the retry finds none or fails
+
+### Accessibility
+
+- Diagram viewports (Results, attack tree, Review Context) can be used from the keyboard (BB-105): Tab to focus one, arrow keys pan (Shift for larger steps), `+` / `=` and `-` zoom within the mouse limits, `0` resets. A focus ring and a hint appear on focus, and the viewport is named "<diagram> diagram" with the hint as its description.
 
 ## [1.7.0-rc1] - 2026-11-30
 
