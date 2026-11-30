@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Keyboard focus after an action** (Phase 2 D1, BB-99). On Review, Approve, Reject and Mark mitigated no longer drop focus to the page: it goes to the card's status chip when the card stays in the list, or, when the status tab filters the card out, to the first action of the card that took its place (else the one above, else the "No … threats" line). After Post, focus returns to the comment box. After an export downloads, it returns to the Export button, unless you moved it in the meantime. The wizard already focused each step's heading (C2)
+- **Menus close when focus leaves them** (BB-100). Tabbing out of the project, user and notification menus, the Export menu or the assignee picker closes it, so it no longer stays drawn over the focused link. A click inside a menu on something that can't take focus leaves it open. The assignee picker also gained `aria-expanded` and Escape, and the DREAD and CVSS badges report `aria-expanded`
+- **Skip link** (BB-108). The first Tab stop on every page with the sidebar is "Skip to content", hidden until focused, which moves focus to the page's `<main id="content">` without changing the route
+- **Lint** (contributors): `eslint.config.js` uses eslint-plugin-svelte's `flat/recommended` and turns on `svelte/valid-compile`, so the compiler's a11y warnings fail `npm run lint`. The five `svelte-ignore a11y` comments are gone: the click-outside backdrops are `aria-hidden`, since the keyboard closes those menus with Escape or Tab. `require-each-key`, `infinite-reactive-loop` and `no-reactive-functions` are off, with the reasons in the config
+
 ## [1.7.0-rc1] - 2026-11-30
 
 Release candidate for 1.7.0, "one model, iterated well": a run's state lives in the database, every run saves a version you can browse and diff, a re-run keeps your review decisions, code context comes from `context-link extract`, and the wizard checks your inputs against each other. A pre-release, so `pip install paranoid-cli` still installs 1.6.3; use `pip install --pre paranoid-cli` or `paranoid-cli==1.7.0rc1` to try it, and `theAstiv/paranoid/action@v1.7.0-rc1` for the GitHub Action (`@v1` stays on 1.6.3).

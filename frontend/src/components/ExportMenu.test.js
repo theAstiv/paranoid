@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte'
+import { tick } from 'svelte'
 import ExportMenu from './ExportMenu.svelte'
 import { downloadExport } from '../lib/api.js'
 import { notify } from '../lib/stores.js'
@@ -115,5 +116,68 @@ describe('ExportMenu — keyboard (BB-100)', () => {
     expect(screen.queryByText('Markdown')).toBeNull()
     expect(button.getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(button)
+  })
+
+  it('closes when focus leaves the menu, and stays open while it moves inside (BB-100)', async () => {
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    try {
+      render(ExportMenu, { props: { modelId: 'model-1' } })
+      const button = screen.getByRole('button', { name: /Export/ })
+      await fireEvent.click(button)
+      const pdf = screen.getByRole('button', { name: /PDF/ })
+
+      await fireEvent.focusOut(button, { relatedTarget: pdf })
+      expect(button.getAttribute('aria-expanded')).toBe('true')
+
+      // A click on something that can't take focus: the backdrop handles it.
+      await fireEvent.focusOut(pdf, { relatedTarget: null })
+      expect(button.getAttribute('aria-expanded')).toBe('true')
+
+      await fireEvent.focusOut(pdf, { relatedTarget: outside })
+      expect(button.getAttribute('aria-expanded')).toBe('false')
+      expect(screen.queryByText('Markdown')).toBeNull()
+    } finally {
+      outside.remove()
+    }
+  })
+
+  it('returns focus to the Export button once the download is done (BB-99)', async () => {
+    let finish
+    downloadExport.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    render(ExportMenu, { props: { modelId: 'model-1' } })
+    const button = screen.getByRole('button', { name: /Export/ })
+    await fireEvent.click(button)
+    const pdf = screen.getByRole('button', { name: /PDF/ })
+    pdf.focus()
+    await fireEvent.click(pdf)
+    // The item is gone and the button is disabled while the file downloads.
+    expect(button).toBeDisabled()
+
+    finish()
+
+    await waitFor(() => expect(document.activeElement).toBe(button))
+  })
+
+  it('leaves focus alone if the user moved it during the download', async () => {
+    const elsewhere = document.createElement('input')
+    document.body.appendChild(elsewhere)
+    try {
+      let finish
+      downloadExport.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+      render(ExportMenu, { props: { modelId: 'model-1' } })
+      const button = screen.getByRole('button', { name: /Export/ })
+      await fireEvent.click(button)
+      await fireEvent.click(screen.getByRole('button', { name: /PDF/ }))
+      elsewhere.focus()
+
+      finish()
+
+      await waitFor(() => expect(button).not.toBeDisabled())
+      await tick()
+      expect(document.activeElement).toBe(elsewhere)
+    } finally {
+      elsewhere.remove()
+    }
   })
 })

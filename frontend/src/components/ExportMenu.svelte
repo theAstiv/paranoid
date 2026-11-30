@@ -1,6 +1,8 @@
 <script>
+  import { tick } from 'svelte'
   import { downloadExport } from '../lib/api.js'
   import { notify } from '../lib/stores.js'
+  import { focusLeft } from '../lib/focus.js'
 
   /** @type {string} */
   export let modelId = ''
@@ -27,6 +29,11 @@
     { value: 'sarif', label: 'SARIF', ext: '.sarif', note: 'MAESTRO-only excluded; hybrid included' },
   ]
 
+  // Tabbing out of the open menu closes it (BB-100).
+  function handleFocusOut(event) {
+    if (open && focusLeft(event)) open = false
+  }
+
   async function download(format) {
     open = false
     busy = true
@@ -37,12 +44,17 @@
     } finally {
       busy = false
     }
+    // The chosen item is gone and the button was disabled while busy, so
+    // focus fell to <body>: give it back to the button (BB-99). Not if the
+    // user has moved it somewhere else in the meantime.
+    await tick()
+    if (!document.activeElement || document.activeElement === document.body) trigger?.focus()
   }
 </script>
 
 <svelte:window on:keydown={handleKeydown} />
 
-<div class="relative">
+<div class="relative" on:focusout={handleFocusOut}>
   <button
     type="button"
     bind:this={trigger}
@@ -58,8 +70,9 @@
   </button>
 
   {#if open}
-    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-    <div class="fixed inset-0 z-10" on:click={() => open = false}></div>
+    <!-- Click-outside catcher, a pointer target only: the keyboard closes the
+         menu with Escape or by tabbing out of it. -->
+    <div class="fixed inset-0 z-10" aria-hidden="true" on:click={() => open = false}></div>
     <div class="absolute right-0 mt-1.5 z-20 w-44 bg-c-panel border border-c-border rounded-panel shadow-xl py-1 animate-pop-in">
       {#each formats as fmt}
         <button
