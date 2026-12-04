@@ -9,7 +9,7 @@ temperature, the prompt modules or the diagrams recomputes it.
 import pytest
 
 from backend.models.enums import DiagramFormat, Framework
-from backend.models.extended import CodeContext, DiagramData, ReusableOutputs
+from backend.models.extended import CodeContext, CodeSummary, DiagramData, ReusableOutputs
 from backend.models.state import AssetsList, SummaryState
 from backend.pipeline import runner as runner_module
 from backend.pipeline.runner import (
@@ -18,7 +18,7 @@ from backend.pipeline.runner import (
     PipelineStep,
     run_pipeline_for_model,
 )
-from tests.fixtures.pipeline import make_code_context
+from tests.fixtures.pipeline import make_assets, make_code_context, make_flows
 from tests.mock_provider import MockProvider
 
 
@@ -110,6 +110,54 @@ async def test_identical_key_reuses_summary_and_code_summary():
     complete = _complete(second).data
     assert complete["summary"] == previous.summary
     assert complete["cache_keys"] == previous.cache_keys
+
+
+@pytest.mark.asyncio
+async def test_unchanged_reruns_keep_reusing_both_summaries():
+    """A Re-run's version carries the reused outputs, so the next Re-run reuses them too.
+
+    Full runs seeded with the stored context, as Results' Re-run makes them,
+    each with the same code context (the route extracts it from the model's
+    code source again).
+    """
+
+    async def rerun(provider: MockProvider, reusable: ReusableOutputs | None) -> list:
+        return [
+            event
+            async for event in run_pipeline_for_model(
+                model_id="reuse-test",
+                description=DESCRIPTION,
+                framework=Framework.STRIDE,
+                provider=provider,
+                code_context=make_code_context(),
+                max_iterations=1,
+                seeded_assets=make_assets(),
+                seeded_flows=make_flows(),
+                reusable=reusable,
+            )
+        ]
+
+    first = await rerun(MockProvider(), None)
+    assert _complete(first).data["code_summary"] is not None
+    previous = _reusable(first, from_version=1)
+
+    for from_version in (1, 2):
+        provider = MockProvider()
+        events = await rerun(provider, previous)
+
+        assert _calls(provider, SummaryState) == 0
+        assert _calls(provider, CodeSummary) == 0
+        assert "reused" in _statuses(events, PipelineStep.SUMMARIZE)
+        assert "reused" in _statuses(events, PipelineStep.SUMMARIZE_CODE)
+        reused = next(
+            e for e in events if e.step == PipelineStep.SUMMARIZE_CODE and e.status == "reused"
+        )
+        assert reused.data["from_version"] == from_version
+        complete = _complete(events).data
+        # What this Re-run's version saves: the next one reuses it in turn.
+        assert complete["code_summary"] == previous.code_summary
+        assert complete["cache_keys"] == previous.cache_keys
+        previous = _reusable(events, from_version=from_version + 1)
 
 
 @pytest.mark.asyncio
