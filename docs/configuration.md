@@ -115,7 +115,8 @@ The Run Summary on the Results page lists each step's model and its input / outp
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CONTEXT_LINK_BINARY` | auto | Explicit path to the `context-link` binary (1.5.0 or later); if unset or missing, Paranoid searches the install's `bin/` (`/app/bin` in the image, never the current directory) then `PATH` |
+| `CONTEXT_LINK_BINARY` | auto | Explicit path to the `context-link` binary (1.5.0 or later); if unset or missing, Paranoid searches the source checkout's `bin/` (never the current directory) then `PATH`; the image puts `/app/bin` on `PATH` |
+| `FRONTEND_DIST_DIR` | auto | Built web UI served at `/app`; if unset, `frontend/dist` in the source checkout. The Docker image sets `/app/frontend/dist`, since it installs the package rather than running from source |
 | `TRUSTED_PROXIES` | — | Comma-separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is believed for rate limiting; empty = header ignored, limits key on the socket peer. With auth on and this empty, startup logs a warning: behind a proxy, every user shares one rate-limit bucket |
 | `ADDITIONAL_GIT_HOSTS` | — | Extra git clone hosts beyond `github.com`, `gitlab.com`, `bitbucket.org`; comma-separated exact hostnames (no wildcards); e.g. `git.company.com,git.internal.net` |
 | `SEED_COLLECTIONS` | all 16 | Comma-separated subset of rule engine seed collections to load; unknown names raise a startup error; e.g. `stride,auth,cloud` |

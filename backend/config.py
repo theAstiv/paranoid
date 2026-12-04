@@ -120,6 +120,11 @@ class Settings(BaseSettings):
         ""  # Empty = auto-detect; set CONTEXT_LINK_BINARY env var to override
     )
 
+    # Built SPA served at /app. Empty = frontend/dist beside the backend package,
+    # which only exists in a source checkout; an installed package (the Docker
+    # image) has no source tree there, so the image sets FRONTEND_DIST_DIR.
+    frontend_dist_dir: str = ""
+
     # Server settings
     host: str = "0.0.0.0"
     port: int = 8000

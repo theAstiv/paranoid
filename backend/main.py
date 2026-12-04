@@ -423,7 +423,14 @@ async def root() -> JSONResponse:
 #                    references old chunk hashes that no longer exist on the server
 #                    and Vite's dynamic import fails with "Failed to fetch
 #                    dynamically imported module".
-frontend_dist = Path(__file__).parent.parent / "frontend" / "dist"
+def resolve_frontend_dist() -> Path:
+    """FRONTEND_DIST_DIR if set, else frontend/dist in the source checkout."""
+    if settings.frontend_dist_dir.strip():
+        return Path(settings.frontend_dist_dir.strip())
+    return Path(__file__).parent.parent / "frontend" / "dist"
+
+
+frontend_dist = resolve_frontend_dist()
 if frontend_dist.exists():
     # Serve content-hashed assets with long-lived cache
     app.mount(

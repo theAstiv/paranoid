@@ -85,8 +85,9 @@ class _RawExtract(BaseModel):
 def resolve_context_link_binary(explicit: str | None = None) -> str | None:
     """Find the context-link binary: explicit or CONTEXT_LINK_BINARY → ./bin/ → PATH.
 
-    ``./bin/`` is the install's own directory (``/app/bin`` in the image), never
-    the current directory: ``paranoid run --code`` inside an untrusted checkout
+    ``./bin/`` is the source checkout's own directory, never the current
+    directory (the image installs the package, so its ``/app/bin`` is found on
+    PATH instead): ``paranoid run --code`` inside an untrusted checkout
     must not execute that checkout's ``bin/context-link``.
     """
     configured = (settings.context_link_binary if explicit is None else explicit).strip()

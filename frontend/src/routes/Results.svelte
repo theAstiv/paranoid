@@ -639,7 +639,7 @@
               on:keydown={onTitleKeydown}
               use:focusAndSelect
               disabled={savingTitle || !canRename}
-              class="min-w-0 w-[420px] max-w-full bg-c-input border border-c-border-strong rounded px-2 py-1 text-xl font-semibold text-c-text focus:outline-none focus:border-c-accent disabled:opacity-50" />
+              class="min-w-0 w-[420px] max-w-full bg-c-input border border-c-border-strong rounded px-2 py-1 text-xl font-semibold text-c-text focus:outline-hidden focus:border-c-accent disabled:opacity-50" />
             <button type="button" on:click={saveTitle} disabled={savingTitle || !canRename}
               class="btn-primary text-xs px-3 py-1.5 disabled:opacity-50">
               {savingTitle ? 'Saving…' : 'Save'}

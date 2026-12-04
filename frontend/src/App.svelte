@@ -745,7 +745,7 @@
 
       <!-- Page content -->
       <!-- tabindex -1: the skip link moves focus here; it is not a tab stop -->
-      <main id="content" tabindex="-1" class="flex-1 focus:outline-none">
+      <main id="content" tabindex="-1" class="flex-1 focus:outline-hidden">
         <Router {routes} />
       </main>
     </div>

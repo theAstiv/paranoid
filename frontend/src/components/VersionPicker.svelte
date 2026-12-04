@@ -25,7 +25,7 @@
     value={selected == null ? '' : String(selected)}
     on:change={onChange}
     {disabled}
-    class="font-mono text-[11px] h-6 py-0 pl-2 pr-7 bg-c-input border border-c-border rounded-chip text-c-text2 focus:outline-none focus:border-c-accent disabled:opacity-50">
+    class="font-mono text-[11px] h-6 py-0 pl-2 pr-7 bg-c-input border border-c-border rounded-chip text-c-text2 focus:outline-hidden focus:border-c-accent disabled:opacity-50">
     <option value="">Current</option>
     {#each versions as v (v.number)}
       <option value={String(v.number)}>{versionLabel(v)}</option>
