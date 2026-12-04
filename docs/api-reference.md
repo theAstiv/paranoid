@@ -105,7 +105,7 @@ data: {"step": "complete", "status": "completed", "total_threats": 23}
 | `decisions` | Threats that got a non-`pending` status from it |
 | `matched` | All matched threats, including `pending` ones whose comments moved |
 
-The event's `message` ends with "· carried N review decisions from vM" when `decisions` > 0. `carried_review` is absent on a model's first run, which has no version to carry from.
+The event's `message` ends with "· carried N review decisions from vM" when `decisions` > 0. `carried_review` is absent on a model's first run, which has no version to carry from. The run's version keeps the same object in `snapshot.carried_review`, and `GET /api/models/{id}/versions` lists it per version, so Results' "What changed" card says "Carried N review decisions from vM" after the event is gone.
 
 **Reused summaries.** Every LLM step records a cache key in `pipeline_runs.cache_key`: a hash of its inputs, the version of its prompt modules (a digest of their source), the provider, model and effort it ran on, the temperature and the diagrams. A run of a model that has versions passes the latest version's summary and code summary in, with the keys they were made under (saved in the version's `snapshot.summary` and `snapshot.cache_keys`). When `summarize` or `summarize_code` would run under the same key, the output is reused instead of calling the LLM, and the step's event has `status: "reused"` and `data.from_version`:
 
@@ -162,7 +162,7 @@ Save an edited context diagram. Body: `{"content": "<Mermaid source>"}`. It is s
 
 ### `GET /api/models/{id}/versions`
 
-The model's saved versions, newest first, without their snapshots: `number`, `kind` (`run`, `extract` or `imported`), `run_id`, `threat_count`, `created_by`, `created_at`. Every completed run, completed extraction and CLI run saves one; models finished before versions existed got a `v1` of kind `imported` at upgrade. A failed run saves none. Only the newest `MODEL_VERSION_RETENTION` (default 20) are kept; numbers are never reused. Viewer.
+The model's saved versions, newest first, without their snapshots: `number`, `kind` (`run`, `extract` or `imported`), `run_id`, `threat_count`, `created_by`, `created_at`, and `carried_review` (the decisions that version's run carried from an earlier one, as in the `complete` event; `null` for extracts, imports, first runs and versions saved before v1.7.0). Every completed run, completed extraction and CLI run saves one; models finished before versions existed got a `v1` of kind `imported` at upgrade. A failed run saves none. Only the newest `MODEL_VERSION_RETENTION` (default 20) are kept; numbers are never reused. Viewer.
 
 ### `GET /api/models/{id}/versions/{number}`
 

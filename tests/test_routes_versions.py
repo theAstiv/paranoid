@@ -71,6 +71,8 @@ async def test_list_versions_is_metadata_only_newest_first(client, model_id):
         (1, "run", 1),
     ]
     assert all("snapshot" not in r for r in rows)
+    # Only the snapshot's small carried_review comes along (None: nothing carried).
+    assert [r["carried_review"] for r in rows] == [None, None]
 
 
 @pytest.mark.asyncio
