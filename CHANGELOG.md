@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The wizard's Review step no longer crashes on two similar gaps** — the pre-flight panel keyed its gap list by field and severity, and the AI check can report two gaps on the same field at the same severity. The duplicate key stopped the whole step from rendering. The list is now keyed by position
 - **Results shows the carried review decisions** — the "What changed" card had a slot for A6's carried count, but only the run's live `complete` event had the number. The run's version now keeps it (`snapshot.carried_review`, listed by `GET /api/models/{id}/versions`), and the card says "Carried N review decisions from vM", naming the version the decisions came from even when an extract sits between. Versions saved earlier show nothing
 - **A run no longer drops the Generate usage** — a completed run or extraction replaced the model's `usage_summary`, so the tokens of attack trees and test cases generated since the last run were lost from the Results page. The run's report now keeps those Generate steps (and their refusals, counted in the new `generate_refusal_count`) and recomputes the per-model totals and the fast-model share over both. Merging the same run twice changes nothing. The CLI saves its usage the same way
 - **Re-extract deletes the comments on the context it replaces** — comments on regenerated assets and flows were left pointing at deleted rows. Threat comments are still kept for the next run, which carries them to the matching threats (A6)
