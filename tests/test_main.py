@@ -1,6 +1,7 @@
 """Startup checks in backend/main.py."""
 
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -47,6 +48,17 @@ def test_silent_for_tls_localhost_or_auth_off(monkeypatch, caplog, auth, origins
     with caplog.at_level(logging.WARNING, logger="backend.main"):
         main._warn_if_refresh_cookie_is_dropped(origins)
     assert "refresh cookie" not in caplog.text
+
+
+def test_frontend_dist_defaults_to_the_source_checkout(monkeypatch):
+    monkeypatch.setattr(settings, "frontend_dist_dir", "")
+    assert main.resolve_frontend_dist() == (Path(main.__file__).parent.parent / "frontend" / "dist")
+
+
+def test_frontend_dist_dir_setting_wins(monkeypatch, tmp_path):
+    """The image installs the package non-editable, so the checkout path doesn't exist."""
+    monkeypatch.setattr(settings, "frontend_dist_dir", f" {tmp_path} ")
+    assert main.resolve_frontend_dist() == tmp_path
 
 
 @pytest.mark.asyncio

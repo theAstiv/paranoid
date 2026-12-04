@@ -6,6 +6,7 @@
 # ──────
 #   context-link-fetcher   Downloads the context-link binary from GitHub releases
 #   frontend-builder       Svelte + Tailwind SPA
+#   wheel-builder          Builds the paranoid-cli wheel from the source tree
 #   final                  Python 3.12 runtime — serves API + static frontend
 #
 # Build arguments
@@ -53,7 +54,27 @@ COPY frontend/ ./
 RUN VITE_BASE=/app/ npm run build
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Stage 3 — Python backend (final image)
+# Stage 3 — paranoid-cli wheel
+# The final image installs this wheel (a plain, non-editable install), so it
+# carries no source tree: the code runs from site-packages, as from PyPI.
+# ─────────────────────────────────────────────────────────────────────────────
+FROM python:3.12-slim AS wheel-builder
+
+WORKDIR /src
+
+# Source must be copied BEFORE building the wheel. With our
+# [tool.setuptools.packages.find] config, setuptools scans the project
+# directory at build time — if backend/, cli/, and seeds/ aren't present
+# yet, zero packages get registered and `paranoid` (entry point) fails with
+# ModuleNotFoundError at runtime.
+COPY pyproject.toml README.md LICENSE ./
+COPY backend/ ./backend/
+COPY seeds/   ./seeds/
+COPY cli/     ./cli/
+RUN pip wheel --no-cache-dir --no-deps --wheel-dir /wheels .
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Stage 4 — Python backend (final image)
 # ─────────────────────────────────────────────────────────────────────────────
 FROM python:3.12-slim AS final
 
@@ -68,27 +89,22 @@ RUN useradd -m -u 1000 -s /bin/bash app
 
 WORKDIR /app
 
-# ── Application source + install ─────────────────────────────────────────────
-# Source must be copied BEFORE `pip install -e .`. With our
-# [tool.setuptools.packages.find] config, setuptools scans the project
-# directory at install time — if backend/, cli/, and seeds/ aren't present
-# yet, zero packages get registered and `paranoid` (entry point) fails with
-# ModuleNotFoundError at runtime.
-COPY pyproject.toml constraints.txt ./
-COPY backend/ ./backend/
-COPY seeds/   ./seeds/
-COPY cli/     ./cli/
+# ── Application install ──────────────────────────────────────────────────────
+# Non-editable (review I3): the wheel and constraints are bind-mounted, so
+# neither stays in a layer. Seeds and the Semgrep rules ship as package data.
 # constraints.txt pins every runtime dependency to the versions CI tested (BB-86).
-RUN pip install --no-cache-dir -c constraints.txt -e .
+RUN --mount=type=bind,from=wheel-builder,source=/wheels,target=/tmp/wheels \
+    --mount=type=bind,source=constraints.txt,target=/tmp/constraints.txt \
+    pip install --no-cache-dir -c /tmp/constraints.txt /tmp/wheels/paranoid_cli-*.whl
 
 # Semgrep powers the dependency capability scanner (backend/deps/scanner.py).
 # Not a pyproject.toml dependency (see SEMGREP_BINARY in config.py) so it can
 # be swapped or omitted outside Docker; here it's installed unconditionally
 # so server-side dependency analysis (POST /{model_id}/run with a manifest)
 # works out of the box. Installed pinned, into its own venv rather than
-# alongside `-e .` in the app's environment: semgrep pins a lot of shared
+# alongside paranoid-cli in the app's environment: semgrep pins a lot of shared
 # transitive deps (click, jsonschema, requests, opentelemetry, ...) that a
-# plain `pip install semgrep` after `-e .` could silently bump or downgrade
+# plain `pip install semgrep` after paranoid-cli could silently bump or downgrade
 # for the app itself. SEMGREP_BINARY then points resolve_semgrep_binary() at
 # it directly — no PATH search needed. Image-size impact is not yet measured
 # locally (no Linux Docker daemon in dev — see .claude/rules/ci-checklist.md);
@@ -122,10 +138,17 @@ USER app
 
 EXPOSE 8000
 
+# The package lives in site-packages, so its "beside the source" defaults
+# (frontend/dist, bin/) don't exist: point at the copies above. context-link is
+# found on PATH rather than via CONTEXT_LINK_BINARY, because docker-compose.yml
+# passes CONTEXT_LINK_BINARY through (empty by default), which would mask an
+# ENV set here.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     FASTEMBED_CACHE_PATH=/app/.cache/fastembed \
-    DB_PATH=/app/data/paranoid.db
+    DB_PATH=/app/data/paranoid.db \
+    FRONTEND_DIST_DIR=/app/frontend/dist \
+    PATH=/app/bin:${PATH}
 
 # Extra start_period to allow DB init + seed loading on first boot.
 # Exec form avoids a /bin/sh dependency — future base-image hardening

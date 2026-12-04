@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The Docker image installs Paranoid as a package** (review I3) — the final stage installed the source tree with `pip install -e .`; it now installs a wheel built in a separate stage, so the image carries no source copy and runs the same code as a PyPI install. Seeds, techniques and Semgrep rules already ship as package data. The built UI is found through the new `FRONTEND_DIST_DIR` setting (default: `frontend/dist` in a source checkout; the image sets `/app/frontend/dist`), and `/app/bin` is on the image's `PATH` for context-link
 - **Re-extract reads the stored assumptions** — `POST /api/models/{id}/extract` passed no assumptions to the extraction steps, unlike the first run; it now passes the model's stored ones, so the context it produces matches what a Re-run compares against
 - **A key set only in `.env` is read-only** (BB-77, D12) — the Settings page and `PATCH /api/config` treated an `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` from `.env` as replaceable, and once one was saved the database copy won over `.env` at the next startup. Now a key from `.env` is handled like one from the process environment: `PATCH` answers `400`, the startup doesn't load a saved copy over it, and the source shows as `env`. The config routes and the startup share one test (`backend.config.env_key_source`). A key that is only in memory, with no environment, `.env` or saved copy behind it, is no longer reported as `env`
 
