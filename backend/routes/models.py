@@ -728,6 +728,37 @@ STALE_CONTEXT_MESSAGE = (
 )
 
 
+async def _stored_code_source(record: dict) -> tuple[str, dict | None, str | None]:
+    """The code source a model's context was extracted from, for a Re-run that names none.
+
+    Returns (source id, its row, None) when it can be used again. When it
+    can't (moved to another project, or not indexed right now), returns
+    ("", None, a message): the run goes on without code and says why,
+    rather than failing a Re-run the user didn't send a source with.
+    """
+    source_id = record["code_source_id"]
+    row = await crud.get_code_source(source_id)
+    if row is None:
+        # The FK is ON DELETE SET NULL, so this is only a race with a delete.
+        return "", None, "The model's code source was deleted; running without code context."
+    if row.get("project_id") != record.get("project_id"):
+        return (
+            "",
+            None,
+            "The model's code source now belongs to another project; running without code context.",
+        )
+    if row["last_index_status"] != "ready":
+        return (
+            "",
+            None,
+            (
+                f"The model's code source '{row['name']}' is not indexed right now "
+                f"(status: {row['last_index_status']}); running without code context."
+            ),
+        )
+    return source_id, row, None
+
+
 async def _try_reusable_outputs(model_id: str) -> ReusableOutputs | None:
     """The latest version's reusable summaries (A7); None, logged, if they can't be read."""
     try:
@@ -1128,7 +1159,10 @@ async def run_pipeline(
     - diagram_names: optional JSON array of strings, same length as
       `diagrams`, labeling each file (not the deprecated `diagram` field).
       An empty string falls back to that file's own name.
-    - code_source_id: optional ID of a ready code source for code context
+    - code_source_id: optional ID of a ready code source for code context.
+      Sending one re-extracts the context from it. Omit it to reuse the
+      source the stored context was extracted from (as Results' Re-run does);
+      a model with no stored source then runs without code.
     - dependency_manifest: optional package.json file upload (<= 1 MB,
       <= 50 resolvable direct dependencies). A file upload, not a plain form
       field: Starlette caps plain multipart text fields at 1 MB with its own
@@ -1179,7 +1213,15 @@ async def run_pipeline(
 
         # Validate code source — fast fail before opening the SSE stream.
         source_row: dict | None = None
-        if code_source_id:
+        # A source named in the request is new input: the context is extracted
+        # again. With none named (Results' Re-run), the source the stored
+        # context was extracted from is used again, or the Re-run would
+        # summarize and threat-model without the code.
+        source_requested = bool(code_source_id)
+        stored_source_note: str | None = None
+        if not source_requested and record.get("code_source_id"):
+            code_source_id, source_row, stored_source_note = await _stored_code_source(record)
+        if source_requested:
             source_row = await crud.get_code_source(code_source_id)
             if source_row is None:
                 raise HTTPException(
@@ -1275,7 +1317,7 @@ async def run_pipeline(
             # A Re-run reuses the model's context (as edited on the Context
             # page) instead of extracting it again, unless this request brings
             # new input for the extraction. Re-extract regenerates it.
-            if not uploaded_diagrams and source_row is None:
+            if not uploaded_diagrams and not source_requested:
                 seeded_assets, seeded_flows = await _stored_context(model_id)
             if seeded_assets is not None:
                 # Warn when that context came from other inputs (A7).
@@ -1388,6 +1430,13 @@ async def run_pipeline(
         # This runs inside the SSE stream so the user sees extraction progress.
         # Any failure degrades gracefully — the pipeline continues without code context.
         code_context: CodeContext | None = None
+        if stored_source_note is not None:
+            yield PipelineEvent(
+                step=PipelineStep.SUMMARIZE_CODE,
+                status="warning",
+                message=stored_source_note,
+                data={"warning": "stored_code_source_unavailable"},
+            ).to_sse_format()
         if source_row is not None:
             yield PipelineEvent(
                 step=PipelineStep.SUMMARIZE_CODE,
