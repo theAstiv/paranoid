@@ -655,7 +655,8 @@
     </div>
   {/if}
 
-  <!-- Threat list -->
+  <!-- Threat list. The H2 is screen-reader-only: the design shows no section title here. -->
+  <h2 class="sr-only">Threats</h2>
   {#if loading}
     <div class="flex justify-center py-16">
       <div class="w-6 h-6 border-2 border-c-accent border-t-transparent rounded-full animate-spin-slow"></div>

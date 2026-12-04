@@ -110,4 +110,9 @@ describe('ModelCard', () => {
     await fireEvent.click(btn)
     expect(onDelete).toHaveBeenCalledOnce()
   })
+
+  it('names the delete button after the model (BB-110)', () => {
+    render(ModelCard, { props: { model: baseModel, onDelete: vi.fn() } })
+    expect(screen.getByRole('button', { name: 'Delete threat model: Payments API' })).toBeInTheDocument()
+  })
 })

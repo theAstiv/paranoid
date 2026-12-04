@@ -325,6 +325,7 @@
       </h2>
       {#if !locked}
         <button type="button" on:click={() => { addingAsset = true }}
+          aria-label="Add asset"
           class="text-xs text-c-accent hover:underline">+ Add asset</button>
       {/if}
     </div>
@@ -396,6 +397,7 @@
       </h2>
       {#if !locked}
         <button type="button" on:click={() => { addingFlow = true }}
+          aria-label="Add flow"
           class="text-xs text-c-accent hover:underline">+ Add flow</button>
       {/if}
     </div>
@@ -468,6 +470,7 @@
       </h2>
       {#if !locked}
         <button type="button" on:click={() => { addingBoundary = true }}
+          aria-label="Add boundary"
           class="text-xs text-c-accent hover:underline">+ Add boundary</button>
       {/if}
     </div>
