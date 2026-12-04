@@ -461,3 +461,19 @@ describe('Settings — status card after Save (BB-134)', () => {
     expect(screen.queryByText('claude-sonnet-4', { selector: 'dd' })).toBeNull()
   })
 })
+
+describe('Settings — Test button names (BB-110)', () => {
+  it('names the Anthropic test button after its provider', async () => {
+    render(Settings)
+    await waitFor(() => expect(screen.getByPlaceholderText('sk-ant-…')).toBeInTheDocument())
+    await fireEvent.input(screen.getByPlaceholderText('sk-ant-…'), { target: { value: 'sk-ant-test' } })
+    expect(screen.getByRole('button', { name: 'Test Anthropic connection' })).toHaveTextContent('Test')
+  })
+
+  it('names the Bedrock test button', async () => {
+    getConfig.mockResolvedValue({ ...baseConfig, default_provider: 'bedrock' })
+    render(Settings)
+    await waitFor(() => expect(document.getElementById('cfg-aws-profile')).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Test AWS Bedrock connection' })).toBeInTheDocument()
+  })
+})

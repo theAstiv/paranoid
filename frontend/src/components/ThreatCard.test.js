@@ -450,7 +450,7 @@ describe('ThreatCard — Mark mitigated (BB-130)', () => {
   it('calls onmitigate with the threat', async () => {
     const onmitigate = vi.fn()
     render(ThreatCard, { props: { threat: { ...baseThreat, status: 'approved' }, onmitigate } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Mark mitigated' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Mark mitigated: SQL Injection via login form' }))
     expect(onmitigate).toHaveBeenCalledWith(expect.objectContaining({ id: 'threat-1' }))
   })
 
@@ -479,5 +479,28 @@ describe('ThreatCard — accessible names (BB-101)', () => {
   it('names the selection checkbox after the threat', () => {
     render(ThreatCard, { props: { threat: baseThreat, selectable: true } })
     expect(screen.getByRole('checkbox', { name: 'Select threat: SQL Injection via login form' })).toBeInTheDocument()
+  })
+})
+
+describe('ThreatCard — action button names and headings (BB-109, BB-110)', () => {
+  it('names Approve, Reject and Mark mitigated after the threat', () => {
+    render(ThreatCard, { props: { threat: baseThreat, onmitigate: vi.fn() } })
+    const name = baseThreat.name
+    expect(screen.getByRole('button', { name: `Approve threat: ${name}` })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: `Reject threat: ${name}` })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: `Mark mitigated: ${name}` })).toBeInTheDocument()
+  })
+
+  it('keeps the visible button text', () => {
+    render(ThreatCard, { props: { threat: baseThreat } })
+    expect(screen.getByText('Approve')).toBeInTheDocument()
+    expect(screen.getByText('Reject')).toBeInTheDocument()
+  })
+
+  it('renders the title as H3 and the comments heading as H4', async () => {
+    render(ThreatCard, { props: { threat: baseThreat, modelId: 'm1' } })
+    expect(screen.getByRole('heading', { level: 3, name: baseThreat.name })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 4, name: /Comments/ })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText('No comments yet.')).toBeInTheDocument())
   })
 })

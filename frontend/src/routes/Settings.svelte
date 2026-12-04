@@ -353,6 +353,7 @@
                   class="flex-1 {FIELD_CLASS} font-mono" />
                 <button type="button" on:click={() => testButtonClick('bedrock')}
                   disabled={keys.bedrock.testing}
+                  aria-label="Test AWS Bedrock connection"
                   class="text-xs font-medium text-c-muted hover:text-c-accent transition-colors disabled:opacity-50">
                   {keys.bedrock.testing ? 'Testing…' : 'Test'}
                 </button>
@@ -416,6 +417,7 @@
                 {#if keys[prov].set || (keys[prov].input && keys[prov].input.trim() !== '')}
                   <button type="button" on:click={() => testButtonClick(prov)}
                     disabled={keys[prov].testing}
+                    aria-label="Test {label} connection"
                     class="text-xs font-medium text-c-muted hover:text-c-accent transition-colors disabled:opacity-50">
                     {keys[prov].testing ? 'Testing…' : 'Test'}
                   </button>

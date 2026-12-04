@@ -765,7 +765,7 @@ describe('Review — focus after a status change (BB-99)', () => {
     render(Review, { props: { params: { id: 'm1' } } })
     await screen.findByText('Second')
 
-    await fireEvent.click(within(cardOf('Second')).getByRole('button', { name: 'Approve' }))
+    await fireEvent.click(within(cardOf('Second')).getByRole('button', { name: /^Approve threat:/ }))
 
     await waitFor(() => expect(document.activeElement).toHaveAttribute('data-status-chip'))
     expect(document.activeElement).toHaveTextContent('approved')
@@ -777,7 +777,7 @@ describe('Review — focus after a status change (BB-99)', () => {
     render(Review, { props: { params: { id: 'm1' } } })
     await screen.findByText('First')
 
-    await fireEvent.click(within(cardOf('First')).getByRole('button', { name: 'Mark mitigated' }))
+    await fireEvent.click(within(cardOf('First')).getByRole('button', { name: /^Mark mitigated:/ }))
 
     await waitFor(() => expect(document.activeElement).toHaveTextContent('mitigated'))
     expect(cardOf('First').contains(document.activeElement)).toBe(true)
@@ -789,11 +789,11 @@ describe('Review — focus after a status change (BB-99)', () => {
     await screen.findByText('Second')
     await openPendingTab()
 
-    await fireEvent.click(within(cardOf('Second')).getByRole('button', { name: 'Reject' }))
+    await fireEvent.click(within(cardOf('Second')).getByRole('button', { name: /^Reject threat:/ }))
 
     await waitFor(() => expect(screen.queryByText('Second')).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(
-      within(cardOf('Third')).getByRole('button', { name: 'Approve' })))
+      within(cardOf('Third')).getByRole('button', { name: /^Approve threat:/ })))
   })
 
   it('moves to the card above when the last card is filtered out', async () => {
@@ -802,10 +802,10 @@ describe('Review — focus after a status change (BB-99)', () => {
     await screen.findByText('Third')
     await openPendingTab()
 
-    await fireEvent.click(within(cardOf('Third')).getByRole('button', { name: 'Approve' }))
+    await fireEvent.click(within(cardOf('Third')).getByRole('button', { name: /^Approve threat:/ }))
 
     await waitFor(() => expect(document.activeElement).toBe(
-      within(cardOf('Second')).getByRole('button', { name: 'Approve' })))
+      within(cardOf('Second')).getByRole('button', { name: /^Approve threat:/ })))
   })
 
   it('focuses the empty-list line when the last card on the tab goes', async () => {
@@ -814,7 +814,7 @@ describe('Review — focus after a status change (BB-99)', () => {
     await screen.findByText('Only')
     await openPendingTab()
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await fireEvent.click(screen.getByRole('button', { name: /^Approve threat:/ }))
 
     // Not just any ancestor containing the text (<body> would match too).
     await waitFor(() => expect(document.activeElement).toBe(screen.getByText('No pending threats.')))
@@ -1146,7 +1146,7 @@ describe('Review — mitigated (BB-130)', () => {
     await screen.findByText('Approved one')
     await fireEvent.click(screen.getByRole('button', { name: /^approved/i }))
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Mark mitigated' }))
+    await fireEvent.click(screen.getByRole('button', { name: /^Mark mitigated:/ }))
 
     await waitFor(() => expect(updateThreat).toHaveBeenCalledWith('t2', { status: 'mitigated' }))
     expect(get(threats).find(t => t.id === 't2').status).toBe('mitigated')
@@ -1160,7 +1160,7 @@ describe('Review — mitigated (BB-130)', () => {
     await screen.findByText('Approved one')
     await fireEvent.click(screen.getByRole('button', { name: /^approved/i }))
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Mark mitigated' }))
+    await fireEvent.click(screen.getByRole('button', { name: /^Mark mitigated:/ }))
 
     await waitFor(() => expect(notify).toHaveBeenCalledWith('error', 'Failed to mark mitigated: nope'))
     expect(get(threats).find(t => t.id === 't2').status).toBe('approved')
@@ -1385,5 +1385,27 @@ describe('Review — result count announcement (BB-102)', () => {
     await tick()
     expect(region()).toHaveTextContent('Showing 1 of 3 threats')
     expect(region().firstChild).toBe(before)
+  })
+})
+
+describe('Review — heading outline (BB-109)', () => {
+  it('has H1 > H2 > H3 > H4 with no skipped level', async () => {
+    getModelThreats.mockResolvedValue([threat()])
+    render(Review, { props: { params: { id: 'm1' } } })
+    await screen.findByRole('heading', { level: 3, name: 'SQL Injection' })
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Review Threats' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Threats' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 4, name: /Comments/ })).toBeInTheDocument()
+
+    const levels = screen.getAllByRole('heading').map(h => Number(h.tagName[1]))
+    expect(levels[0]).toBe(1)
+    levels.slice(1).forEach((lvl, i) => expect(lvl - levels[i]).toBeLessThanOrEqual(1))
+  })
+
+  it('keeps the Threats heading screen-reader-only', async () => {
+    render(Review, { props: { params: { id: 'm1' } } })
+    expect(screen.getByRole('heading', { level: 2, name: 'Threats' })).toHaveClass('sr-only')
+    await waitFor(() => expect(getModelThreats).toHaveBeenCalled())
   })
 })

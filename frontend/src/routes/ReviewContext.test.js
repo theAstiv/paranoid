@@ -423,3 +423,13 @@ describe('ReviewContext — Diagram tab (B2)', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /Edit/ })).toBeInTheDocument())
   })
 })
+
+describe('ReviewContext — add button names (BB-110)', () => {
+  it('gives the Add asset / flow / boundary buttons accessible names', async () => {
+    render(ReviewContext, { props: { params: { id: 'm1' } } })
+    await waitFor(() => expect(screen.getByText('Payments Service')).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Add asset' })).toHaveTextContent('+ Add asset')
+    expect(screen.getByRole('button', { name: 'Add flow' })).toHaveTextContent('+ Add flow')
+    expect(screen.getByRole('button', { name: 'Add boundary' })).toHaveTextContent('+ Add boundary')
+  })
+})
