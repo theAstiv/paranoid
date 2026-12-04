@@ -134,7 +134,7 @@
         <div class="space-y-2">
           <label for="context-diagram-source" class="text-xs text-c-muted">Mermaid source</label>
           <textarea id="context-diagram-source" bind:value={draft} spellcheck="false" rows="22"
-            class="w-full bg-c-input border border-c-border-strong rounded-panel px-3 py-2 font-mono text-xs text-c-text2 focus:outline-none focus:border-c-accent"></textarea>
+            class="w-full bg-c-input border border-c-border-strong rounded-panel px-3 py-2 font-mono text-xs text-c-text2 focus:outline-hidden focus:border-c-accent"></textarea>
           <div class="flex flex-wrap gap-2">
             <button type="button" on:click={save} disabled={saving || !draft.trim()}
               class="btn-primary text-xs px-3 py-1.5 disabled:opacity-50">{saving ? 'Saving…' : 'Save'}</button>

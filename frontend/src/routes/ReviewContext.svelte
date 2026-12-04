@@ -233,9 +233,9 @@
     } catch (e) { fail('Create failed', e) }
   }
 
-  const INPUT_CLASS = 'flex-1 bg-c-input border border-c-border-strong rounded px-2 py-1.5 text-xs text-c-text2 focus:outline-none focus:border-c-accent'
-  const INPUT_FULL = 'w-full bg-c-input border border-c-border-strong rounded px-2 py-1.5 text-xs text-c-text2 focus:outline-none focus:border-c-accent'
-  const SELECT_CLASS = 'bg-c-input border border-c-border-strong rounded px-2 py-1.5 text-xs text-c-text2 focus:outline-none focus:border-c-accent'
+  const INPUT_CLASS = 'flex-1 bg-c-input border border-c-border-strong rounded px-2 py-1.5 text-xs text-c-text2 focus:outline-hidden focus:border-c-accent'
+  const INPUT_FULL = 'w-full bg-c-input border border-c-border-strong rounded px-2 py-1.5 text-xs text-c-text2 focus:outline-hidden focus:border-c-accent'
+  const SELECT_CLASS = 'bg-c-input border border-c-border-strong rounded px-2 py-1.5 text-xs text-c-text2 focus:outline-hidden focus:border-c-accent'
 </script>
 
 {#if loading}

@@ -1,3 +1,8 @@
+import forms from '@tailwindcss/forms'
+
+// Tailwind 4 reads this through `@config` in src/app.css. It stays a JS file
+// because src/lib/contrast.test.js and diagram_theme.test.js import the c-*
+// palette from it.
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{svelte,js}'],
@@ -68,7 +73,5 @@ export default {
       },
     },
   },
-  plugins: [
-    require('@tailwindcss/forms'),
-  ],
+  plugins: [forms],
 }

@@ -272,7 +272,7 @@
     aria-label="{name} diagram"
     aria-describedby={hintId}
     class="relative overflow-hidden rounded-panel border border-c-border bg-c-well h-[480px] cursor-grab
-           focus:outline-none focus-visible:ring-2 focus-visible:ring-c-accent"
+           focus:outline-hidden focus-visible:ring-2 focus-visible:ring-c-accent"
     on:keydown={onKeyDown}
     on:focus={() => (focused = true)}
     on:blur={() => (focused = false)}

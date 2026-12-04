@@ -359,7 +359,7 @@
               min="1"
               max="10"
               bind:value={draftDread[key]}
-              class="w-14 bg-c-input border border-c-border-strong rounded px-1.5 py-0.5 text-xs font-mono text-c-text text-right focus:outline-none focus:border-c-accent" />
+              class="w-14 bg-c-input border border-c-border-strong rounded px-1.5 py-0.5 text-xs font-mono text-c-text text-right focus:outline-hidden focus:border-c-accent" />
           </label>
         {/each}
       </div>
@@ -395,7 +395,7 @@
             <select
               bind:value={draftCvss[key]}
               onchange={previewCvss}
-              class="bg-c-input border border-c-border-strong rounded px-1.5 py-0.5 text-xs font-mono text-c-text focus:outline-none focus:border-c-accent">
+              class="bg-c-input border border-c-border-strong rounded px-1.5 py-0.5 text-xs font-mono text-c-text focus:outline-hidden focus:border-c-accent">
               {#each Object.entries(valueLabels) as [code, codeLabel]}
                 <option value={code}>{codeLabel}</option>
               {/each}

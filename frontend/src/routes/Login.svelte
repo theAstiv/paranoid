@@ -127,7 +127,7 @@
         <button
           type="submit"
           disabled={loading}
-          class="btn-primary w-full justify-center glow mt-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none"
+          class="btn-primary w-full justify-center glow disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none"
         >
           {#if loading}
             <svg class="w-4 h-4 animate-spin-slow" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">

@@ -142,9 +142,9 @@
             {#each DEPENDENCY_CATEGORIES as cat}
               <td class="text-center py-1.5 px-1">
                 {#if pkg.categories.has(cat)}
-                  <span class="inline-block w-3 h-3 rounded-sm bg-c-accent/60" title={cat}></span>
+                  <span class="inline-block w-3 h-3 rounded-xs bg-c-accent/60" title={cat}></span>
                 {:else}
-                  <span class="inline-block w-3 h-3 rounded-sm bg-c-well"></span>
+                  <span class="inline-block w-3 h-3 rounded-xs bg-c-well"></span>
                 {/if}
               </td>
             {/each}

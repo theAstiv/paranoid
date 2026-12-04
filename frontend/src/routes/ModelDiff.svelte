@@ -237,7 +237,7 @@
           <select
             id="base-version-select"
             bind:value={baseVersion}
-            class="w-full h-9 bg-c-input border border-c-border rounded-panel px-3 text-sm font-mono text-c-text focus:outline-none focus:border-c-accent"
+            class="w-full h-9 bg-c-input border border-c-border rounded-panel px-3 text-sm font-mono text-c-text focus:outline-hidden focus:border-c-accent"
           >
             {#each versions as v (v.number)}
               <option value={String(v.number)}>{versionLabel(v)}</option>
@@ -249,7 +249,7 @@
           <select
             id="head-version-select"
             bind:value={headVersion}
-            class="w-full h-9 bg-c-input border border-c-border rounded-panel px-3 text-sm font-mono text-c-text focus:outline-none focus:border-c-accent"
+            class="w-full h-9 bg-c-input border border-c-border rounded-panel px-3 text-sm font-mono text-c-text focus:outline-hidden focus:border-c-accent"
           >
             <option value="current">Current (with edits and review)</option>
             {#each versions as v (v.number)}
@@ -267,7 +267,7 @@
             <select
               id="base-select"
               bind:value={baseId}
-              class="w-full h-9 bg-c-input border border-c-border rounded-panel px-3 text-sm text-c-text focus:outline-none focus:border-c-accent"
+              class="w-full h-9 bg-c-input border border-c-border rounded-panel px-3 text-sm text-c-text focus:outline-hidden focus:border-c-accent"
             >
               <option value="">— select a base model —</option>
               {#each availableBases as m}

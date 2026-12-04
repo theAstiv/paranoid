@@ -72,7 +72,7 @@
 
   <!-- Step content -->
   <div class="p-6">
-    <h2 bind:this={heading} tabindex="-1" class="text-sm font-semibold text-c-text mb-4 focus:outline-none">
+    <h2 bind:this={heading} tabindex="-1" class="text-sm font-semibold text-c-text mb-4 focus:outline-hidden">
       <span class="font-mono text-c-faint mr-1.5">{currentStep + 1}/{steps.length}</span>{steps[currentStep] ?? ''}
     </h2>
     {@render children?.()}

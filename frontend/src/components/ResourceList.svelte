@@ -103,7 +103,7 @@
     return v
   }
 
-  const fieldClass = 'block w-full bg-c-input border border-c-border-strong rounded-panel px-2 py-1.5 text-xs text-c-text2 focus:outline-none focus:border-c-accent'
+  const fieldClass = 'block w-full bg-c-input border border-c-border-strong rounded-panel px-2 py-1.5 text-xs text-c-text2 focus:outline-hidden focus:border-c-accent'
 </script>
 
 <div class="space-y-2">

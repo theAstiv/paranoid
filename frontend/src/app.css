@@ -1,6 +1,50 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/* source(none) + the config's `content` scan the same files Tailwind 3 did,
+   not everything under frontend/ (visual/ fixtures, tests outside src/). */
+@import 'tailwindcss' source(none);
+@config '../tailwind.config.js';
+
+/* Tailwind 4 changed these preflight defaults; keep Tailwind 3's so the
+   upgrade doesn't restyle anything. Borders default to currentColor in 4,
+   placeholders to the text colour at 50%, and buttons to cursor: default. */
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentColor);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-gray-400);
+  }
+
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* Tailwind 4's font-size line heights are ratios (text-sm: 1.25 / 0.875), so
+   `text-sm text-[13px]` got a 18.6px line instead of 3's fixed 20px and every
+   such button and row lost a pixel or two. Keep Tailwind 3's fixed values. */
+@theme {
+  --text-xs--line-height: 1rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl--line-height: 2rem;
+  --text-3xl--line-height: 2.25rem;
+  --text-4xl--line-height: 2.5rem;
+}
+
+/* @apply can't reach a class from @layer components in Tailwind 4, so the
+   one that .btn-primary applies is a utility. */
+@utility glow {
+  box-shadow: 0 6px 20px -8px #2BD4C0;
+}
 
 @layer base {
   html, body {
@@ -24,8 +68,6 @@
 }
 
 @layer components {
-  .glow { box-shadow: 0 6px 20px -8px #2BD4C0; }
-
   .chip-accent  { background: rgba(43,212,192,0.13);  color: #2BD4C0; border: 1px solid rgba(43,212,192,0.3); }
   .chip-blue    { background: rgba(77,156,255,0.13);  color: #4D9CFF; border: 1px solid rgba(77,156,255,0.3); }
   .chip-violet  { background: rgba(192,132,252,0.13); color: #C084FC; border: 1px solid rgba(192,132,252,0.3); }
@@ -49,6 +91,6 @@
   .field {
     @apply w-full bg-c-input border border-c-border-strong rounded-panel px-3 py-2.5
            font-mono text-[13px] text-c-text2 placeholder-c-faint
-           focus:outline-none focus:border-c-accent transition-colors;
+           focus:outline-hidden focus:border-c-accent transition-colors;
   }
 }
