@@ -1002,6 +1002,8 @@ async def _persist_pipeline_event(
                 carried = await review_carry.try_apply_carry(
                     conn, model_id, carry_plan, new_ids, new_threats
                 )
+                if carried is not None and carried.base_version is not None:
+                    outputs.carried_review = carried.event_data()
             await versions.try_create_version(
                 model_id,
                 version_kind,

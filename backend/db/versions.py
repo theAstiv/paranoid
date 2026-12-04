@@ -56,6 +56,10 @@ class RunOutputs:
     # code_summary, for the next Re-run to reuse (A7). Only the run knows them.
     summary: str | None = None
     cache_keys: dict[str, str] = field(default_factory=dict)
+    # The review decisions this run carried from an earlier version (A6), as
+    # the COMPLETE event's carried_review field. Kept so Results' "What
+    # changed" card can show it after the live event is gone.
+    carried_review: dict[str, Any] | None = None
 
 
 async def _rows(conn: aiosqlite.Connection, sql: str, params: tuple) -> list[dict[str, Any]]:
@@ -184,6 +188,7 @@ async def build_snapshot(
         diagrams_hash=_diagrams_hash(diagrams),
         summary=outputs.summary,
         cache_keys=outputs.cache_keys,
+        carried_review=outputs.carried_review,
     )
 
 
@@ -322,14 +327,23 @@ async def try_create_version(
 
 
 async def list_versions(model_id: str) -> list[dict[str, Any]]:
-    """The model's versions, newest first, without their snapshots."""
+    """The model's versions, newest first, without their snapshots.
+
+    Each row also has the snapshot's ``carried_review`` (or None), which is
+    small, so Results can show it without loading a whole snapshot.
+    """
     async with db.reader() as conn:
-        return await _rows(
+        rows = await _rows(
             conn,
-            f"SELECT {_METADATA_COLUMNS} FROM threat_model_versions "
-            "WHERE model_id = ? ORDER BY number DESC",
+            f"SELECT {_METADATA_COLUMNS}, "
+            "json_extract(snapshot, '$.carried_review') AS carried_review "
+            "FROM threat_model_versions WHERE model_id = ? ORDER BY number DESC",
             (model_id,),
         )
+    for row in rows:
+        carried = _json_or_none(row["carried_review"])
+        row["carried_review"] = carried if isinstance(carried, dict) else None
+    return rows
 
 
 async def get_version(model_id: str, number: int) -> dict[str, Any] | None:
