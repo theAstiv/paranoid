@@ -92,6 +92,7 @@
       type="button"
       on:click|preventDefault|stopPropagation={onDelete}
       title="Delete threat model"
+      aria-label="Delete threat model: {model.title}"
       class="absolute top-4 right-3 p-1.5 rounded-panel text-c-faint2 opacity-0 group-hover/card:opacity-100
              group-focus-within/card:opacity-100 focus-visible:opacity-100
              hover:bg-c-critical/10 hover:text-c-critical transition-all z-10"

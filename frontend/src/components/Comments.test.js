@@ -298,3 +298,17 @@ describe('Comments — read-only in an archived project (PR 9)', () => {
     expect(screen.getByText('Edit')).toBeInTheDocument()
   })
 })
+
+describe('Comments — heading level (BB-109)', () => {
+  it('is an H4 when compact (inside a threat card)', async () => {
+    render(Comments, { props: { modelId: 'm1', entityType: 'threat', entityId: 't1', compact: true } })
+    expect(screen.getByRole('heading', { level: 4, name: /Comments/ })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText('No comments yet.')).toBeInTheDocument())
+  })
+
+  it('stays an H2 "Discussion" on the Results page', async () => {
+    render(Comments, { props: { modelId: 'm1' } })
+    expect(screen.getByRole('heading', { level: 2, name: /Discussion/ })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText('No comments yet.')).toBeInTheDocument())
+  })
+})

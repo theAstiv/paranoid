@@ -149,9 +149,11 @@
 </script>
 
 <div class="{compact ? 'pt-3 border-t border-c-border' : 'card p-5'}">
-  <h2 class="{compact ? 'text-[10px]' : 'text-xs'} font-semibold text-c-muted uppercase tracking-wide mb-{compact ? '2' : '4'}">
+  <!-- Compact comments sit inside a threat card (H3) or a context item, so they are an H4;
+       the Results page's "Discussion" is a top-level section (H2). -->
+  <svelte:element this={compact ? 'h4' : 'h2'} class="{compact ? 'text-[10px]' : 'text-xs'} font-semibold text-c-muted uppercase tracking-wide mb-{compact ? '2' : '4'}">
     {compact ? 'Comments' : 'Discussion'} {#if comments.length > 0}<span class="normal-case font-mono text-c-faint">({comments.length})</span>{/if}
-  </h2>
+  </svelte:element>
 
   {#if loading}
     <div class="flex justify-center py-8">
