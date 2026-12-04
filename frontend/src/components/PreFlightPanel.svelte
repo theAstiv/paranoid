@@ -94,7 +94,9 @@
 
   {#if open && !loading && hasGaps}
     <ul class="border-t border-c-border divide-y divide-c-divider px-3 py-1">
-      {#each [...errors, ...warnings, ...infos] as gap (gap.field + gap.severity)}
+      <!-- Keyed by position: the AI check can report two gaps on the same field
+           at the same severity, and a duplicate key crashes the whole step. -->
+      {#each [...errors, ...warnings, ...infos] as gap, i (i)}
         <li class="flex items-start gap-2 py-2">
           <span class="mt-0.5 font-mono text-[10px] px-1.5 py-0.5 rounded-chip border flex-shrink-0
             {SEVERITY_CHIP[gap.severity] ?? 'chip-gray'}">
