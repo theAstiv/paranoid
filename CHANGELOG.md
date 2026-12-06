@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-06
+
+"One model, iterated well." The changes since [1.7.0-rc1](https://github.com/theAstiv/paranoid/releases/tag/v1.7.0-rc1) are listed here. rc1's notes (also the section below in `CHANGELOG.md`) have the rest: run state in the database, a version saved by every run, review decisions kept across a re-run, code context from `context-link extract`, and the wizard's contradiction check. Upgrading from 1.6.x picks up both. Since rc1:
+- Re-runs skip steps whose inputs haven't changed.
+- The model warns when its context is stale.
+- A Re-run keeps its code source and carries more review decisions.
+- An env or `.env` setting beats `config.json` even when it equals the default.
+- The Docker image installs Paranoid as a package.
+- The frontend is on Tailwind CSS 4.
+
 **Upgrading:** migration 0024 adds `pipeline_runs.cache_key` and `threat_models.context_input_hash` (both NULL for existing rows).
 
 ### Added
@@ -37,7 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Diagram viewports (Results, attack tree, Review Context) can be used from the keyboard (BB-105): Tab to focus one, arrow keys pan (Shift for larger steps), `+` / `=` and `-` zoom within the mouse limits, `0` resets. A focus ring and a hint appear on focus, and the viewport is named "<diagram> diagram" with the hint as its description.
 - Screen readers hear the Review result count and pipeline progress (Phase 2 D2, BB-102; WCAG 4.1.3). Each page has one hidden polite status region. On Review, changing a status tab, category, source or range says "Showing 3 of 12 threats", once the change has settled for 0.4 s, so typing in a range box isn't read per keystroke; loading the page, sorting and approving or rejecting say nothing. During a run, the progress panel announces steps, not every event: "Generate Threats started, iteration 2 of 3", "Extract Assets done", "Summarize reused from version 3", warnings and failures, the run's end (with the stop reason when it was a timeout, provider outage or satisfied gap analysis), and "The pipeline did not finish" when the stream ends without one. `info` events stay silent, the log already on screen when the page opens isn't read out, an unchanged message isn't repeated, and a burst of steps is announced once, keeping any warning in it
 
-### Fixed
+### Fixed (accessibility and lint)
 
 - **Keyboard focus after an action** (Phase 2 D1, BB-99). On Review, Approve, Reject and Mark mitigated no longer drop focus to the page: it goes to the card's status chip when the card stays in the list, or, when the status tab filters the card out, to the first action of the card that took its place (else the one above, else the "No … threats" line). After Post, focus returns to the comment box. After an export downloads, it returns to the Export button, unless you moved it in the meantime. The wizard already focused each step's heading (C2)
 - **Menus close when focus leaves them** (BB-100). Tabbing out of the project, user and notification menus, the Export menu or the assignee picker closes it, so it no longer stays drawn over the focused link. A click inside a menu on something that can't take focus leaves it open. The assignee picker also gained `aria-expanded` and Escape, and the DREAD and CVSS badges report `aria-expanded`
@@ -1040,7 +1050,8 @@ This is a metadata-only release. The functionality is identical to v1.0.0.
 
 ---
 
-[Unreleased]: https://github.com/theAstiv/paranoid/compare/v1.7.0-rc1...HEAD
+[Unreleased]: https://github.com/theAstiv/paranoid/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/theAstiv/paranoid/compare/v1.7.0-rc1...v1.7.0
 [1.7.0-rc1]: https://github.com/theAstiv/paranoid/compare/v1.6.3...v1.7.0-rc1
 [1.6.3]: https://github.com/theAstiv/paranoid/compare/v1.6.2...v1.6.3
 [1.6.2]: https://github.com/theAstiv/paranoid/compare/v1.6.1...v1.6.2
