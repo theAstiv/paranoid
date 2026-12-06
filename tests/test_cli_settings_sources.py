@@ -117,13 +117,31 @@ def test_show_reports_the_winning_layer_and_run_uses_the_same_value(
     assert getattr(_load_merged_settings(), field) == expected
 
 
-def test_an_env_value_equal_to_the_default_does_not_beat_the_config_file(layers):
-    """How `run` has always merged; `config show` must say so, not claim env."""
+def test_an_env_value_equal_to_the_default_beats_the_config_file(layers):
     layers.env(DEFAULT_ITERATIONS="3")
     layers.config(default_iterations=9)
 
-    assert _show_json()["default_iterations"] == {"value": 9, "source": "config.json"}
-    assert _load_merged_settings().default_iterations == 9
+    assert _show_json()["default_iterations"] == {"value": 3, "source": "env"}
+    assert _load_merged_settings().default_iterations == 3
+
+
+def test_a_dotenv_model_equal_to_the_default_beats_a_stale_config_model(layers):
+    """The B4 live check: a config.json with a retired model sent runs to rules-only."""
+    default = DEFAULT_MODEL_BY_PROVIDER["anthropic"]
+    layers.dotenv(DEFAULT_MODEL=default)
+    layers.config(default_model="claude-sonnet-4-20250514")
+
+    assert _show_json()["default_model"] == {"value": default, "source": ".env"}
+    assert _load_merged_settings().default_model == default
+
+
+def test_an_env_ollama_url_equal_to_the_default_beats_the_config_file(layers):
+    default = "http://host.docker.internal:11434"
+    layers.env(DEFAULT_PROVIDER="ollama", OLLAMA_BASE_URL=default)
+    layers.config(providers={"ollama": {"base_url": "http://stale:11434"}})
+
+    assert _show_json()["ollama_base_url"] == {"value": default, "source": "env"}
+    assert _load_merged_settings().ollama_base_url == default
 
 
 def test_the_text_output_names_each_source(layers):

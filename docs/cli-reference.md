@@ -225,10 +225,10 @@ Shows the settings `paranoid run` uses (provider, model, iterations, API keys, O
 
 1. `env`: an environment variable
 2. `.env`: the `.env` file in the current directory
-3. `config.json`: `~/.paranoid/config.json`, which only fills a setting the two above left at its built-in default (for an API key: left empty, and only the default provider's key)
+3. `config.json`: `~/.paranoid/config.json`, which only fills a setting the two above didn't set (for an API key: left empty, and only the default provider's key)
 4. `default`: the built-in default
 
-So an environment or `.env` value equal to the built-in default (say `DEFAULT_ITERATIONS=3`) does not override the config file. `--provider`, `--model` and `-n` override all of these for one run. API keys show only `set` / `not set` and their source, never any part of the value. `--json` prints `{"settings": {<field>: {"value"|"set": …, "source": …}}, "precedence": […], "config_file": {…}}`.
+An environment or `.env` value overrides the config file even when it equals the built-in default (say `DEFAULT_ITERATIONS=3`). `--provider`, `--model` and `-n` override all of these for one run. API keys show only `set` / `not set` and their source, never any part of the value. `--json` prints `{"settings": {<field>: {"value"|"set": …, "source": …}}, "precedence": […], "config_file": {…}}`.
 
 ---
 

@@ -22,6 +22,13 @@ describe('PreFlightPanel', () => {
     expect(screen.getByText(/2 gaps detected/i)).toBeInTheDocument()
   })
 
+  it('lists two gaps on the same field and severity (the AI check can report both)', () => {
+    const second = { ...warnGap, message: 'Also missing the admin users.' }
+    render(PreFlightPanel, { props: { title: 'Assumptions', loading: false, gaps: [warnGap, second] } })
+    expect(screen.getByText('Not specified.')).toBeInTheDocument()
+    expect(screen.getByText('Also missing the admin users.')).toBeInTheDocument()
+  })
+
   it('shows singular "gap" for exactly one gap', () => {
     render(PreFlightPanel, { props: { title: 'Coverage', loading: false, gaps: [errorGap] } })
     expect(screen.getByText(/1 gap detected/i)).toBeInTheDocument()
