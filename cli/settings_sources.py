@@ -7,11 +7,13 @@ Precedence (highest to lowest):
 1. Environment variables (os.environ)
 2. `.env` in the current directory (read by pydantic-settings)
 3. Config file (~/.paranoid/config.json), which only fills a field that
-   env/`.env` left at its built-in default (an API key: left empty)
+   env/`.env` didn't set (an API key: left empty)
 4. Built-in defaults
 
-So an env or `.env` value equal to the built-in default does not beat the
-config file: it can't be told apart from "not set" after Settings() loads.
+"Set" is `Settings().model_fields_set`, not "differs from the default": an
+env or `.env` value equal to the built-in default still beats the config
+file. Comparing with the default let a stale config.json model win over a
+`.env` that named the current default.
 """
 
 import os
@@ -45,8 +47,8 @@ def config_supplement(
 ) -> dict:
     """Config file values that supplement (not override) env + `.env` settings.
 
-    Only includes values for fields that are empty or at default in base_settings.
-    When base_settings is None (.env failed), includes all config file values.
+    Only includes values for fields env/`.env` didn't set (an API key: left
+    empty). When base_settings is None (.env failed), includes all config file values.
     A provider_override that differs from the configured provider does override:
     the provider, and the model becomes that provider's (`default_model_for`;
     "" for Bedrock without one, which the run then rejects unless --model is set).
@@ -60,16 +62,11 @@ def config_supplement(
         Dict of field values to pass as Settings constructor kwargs
     """
     overrides = {}
-    defaults = Settings.model_fields
+    # Fields env/`.env` set, even to the built-in default value.
+    set_by_env = base_settings.model_fields_set if base_settings is not None else set()
 
-    # General settings — only supplement if base didn't provide a non-default value
     for field_name in ("default_provider", "default_model", "default_iterations"):
-        if field_name not in config:
-            continue
-        if (
-            base_settings is None
-            or getattr(base_settings, field_name) == defaults[field_name].default
-        ):
+        if field_name in config and field_name not in set_by_env:
             overrides[field_name] = config[field_name]
 
     configured = overrides.get("default_provider") or (
@@ -91,10 +88,7 @@ def config_supplement(
         if base_settings is None or not base_settings.openai_api_key:
             overrides["openai_api_key"] = provider_config["api_key"]
     elif provider == "ollama" and provider_config.get("base_url"):
-        if (
-            base_settings is None
-            or base_settings.ollama_base_url == defaults["ollama_base_url"].default
-        ):
+        if "ollama_base_url" not in set_by_env:
             overrides["ollama_base_url"] = provider_config["base_url"]
 
     return overrides
