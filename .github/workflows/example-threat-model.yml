@@ -5,7 +5,7 @@
 ## so it only runs when you explicitly start it.
 ##
 ## To use the live action from this repo:
-##   uses: theAstiv/paranoid/action@v1.6.3
+##   uses: theAstiv/paranoid/action@v1.7.0
 
 name: Threat Model (example)
 

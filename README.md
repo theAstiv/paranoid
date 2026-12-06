@@ -219,6 +219,8 @@ Full platform matrix: [docs/deployment.md](docs/deployment.md)
 
 ## Development Status
 
+**v1.7.0** — one model, iterated well: every run saves a version you can browse and diff, a Re-run keeps your review decisions and only pays for the steps whose inputs changed, a run survives a reload or a closed tab (and is marked failed, not left running, if the server stops), code context comes from `context-link extract`, the wizard flags inputs that contradict each other, and the generated context diagram can be edited. See the [CHANGELOG](CHANGELOG.md).
+
 **v1.6.3** — the default Anthropic model is `claude-sonnet-5-5` (the old default was retired, so unconfigured runs went rules-only), and the GitHub Action works end to end (`uses: theAstiv/paranoid/action@v1.6.3`).
 
 **v1.6.2** — the GitHub Action runs; every earlier release's Action failed on every run.
