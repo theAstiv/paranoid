@@ -883,7 +883,31 @@ describe('Results — versions (Phase 2 A5)', () => {
       .toBe('/models/m1/diff?base_version=2&head_version=3&filter=added')
     expect(within(card).getByText('Open the diff →').getAttribute('href'))
       .toBe('/models/m1/diff?base_version=2&head_version=3')
-    // A6 fills this slot in; until then it stays hidden.
+    // Nothing carried (no carried_review on v3): the line stays hidden.
+    expect(within(card).queryByTestId('delta-carried')).toBeNull()
+  })
+
+  it('says how many review decisions the latest run carried, and from which version', async () => {
+    // v2 is an extract, so the run behind v3 carried from v1, not from the delta's base.
+    listModelVersions.mockResolvedValue([
+      { ...VERSIONS[0], carried_review: { from_version: 1, decisions: 4, matched: 6 } },
+      VERSIONS[1],
+    ])
+    render(Results, { props: { params: { id: 'm1' } } })
+    const card = await screen.findByTestId('version-delta')
+
+    expect(card).toHaveTextContent('What changed in v3 since v2')
+    expect(within(card).getByTestId('delta-carried')).toHaveTextContent('Carried 4 review decisions from v1.')
+  })
+
+  it('hides the carried line when the run matched threats but carried no decisions', async () => {
+    listModelVersions.mockResolvedValue([
+      { ...VERSIONS[0], carried_review: { from_version: 1, decisions: 0, matched: 6 } },
+      VERSIONS[1],
+    ])
+    render(Results, { props: { params: { id: 'm1' } } })
+    const card = await screen.findByTestId('version-delta')
+
     expect(within(card).queryByTestId('delta-carried')).toBeNull()
   })
 

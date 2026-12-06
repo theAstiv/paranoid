@@ -13,11 +13,17 @@
   /** @type {{ summary: Record<string, number>, context?: Record<string, any> }} the /diff response */
   export let diff
   /**
-   * Review decisions carried from `base` to `head` (Phase 2 A6 fills this in;
-   * null hides the line).
+   * Review decisions `head`'s run carried from an earlier version (A6); null
+   * hides the line.
    * @type {number | null}
    */
   export let carried = null
+  /**
+   * The version they were carried from. It differs from `base` when an
+   * extract sits between them (an extract has no threats to carry); null means `base`.
+   * @type {number | null}
+   */
+  export let carriedFrom = null
 
   $: s = diff?.summary ?? {}
   $: ctx = contextChangeCounts(diff?.context)
@@ -69,7 +75,7 @@
 
   {#if carried != null}
     <p class="text-xs text-c-muted mt-2" data-testid="delta-carried">
-      Carried {plural(carried, 'review decision')} from <span class="font-mono">v{base}</span>.
+      Carried {plural(carried, 'review decision')} from <span class="font-mono">v{carriedFrom ?? base}</span>.
     </p>
   {/if}
 </section>

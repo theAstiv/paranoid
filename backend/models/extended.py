@@ -523,6 +523,10 @@ class ModelSnapshot(BaseModel):
     diagrams_hash: str | None = None
     summary: str | None = None
     cache_keys: dict[str, str] = {}
+    # What the run behind this version carried from an earlier one (A6):
+    # {"from_version", "decisions", "matched"}. None for extracts, imports,
+    # first runs and versions saved before this field existed.
+    carried_review: dict | None = None
 
 
 class ReusableOutputs(BaseModel):
