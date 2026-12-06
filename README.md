@@ -231,18 +231,27 @@ Full platform matrix: [docs/deployment.md](docs/deployment.md)
 
 ## Roadmap
 
-1. **Real-malware recall**: run the dependency engine on real malicious npm samples, handled as inert data, and publish k of N with the misses.
-2. **Product-scope models**: break a product into components, then combine their models, remove duplicates and flag contradictions between components.
-3. **PyPI ecosystem**: the same capability, drift and delta analysis for Python dependencies.
-4. **Reachability v2**: which dependency capabilities your own code can actually reach.
+**Next: evidence from code.** Threats grounded in what the code does, not only in what the LLM read.
 
-Also planned:
-
-- **Model versions**: Re-run keeps the previous run so the two can be diffed automatically.
-- **Design documents as input**: PRDs, BRDs and PDFs alongside descriptions, diagrams and code.
-- **Org knowledge base**: upload internal standards or compliance docs for the pipeline to retrieve from.
+- **SAST on the code source**: run Semgrep (already used by the dependency engine) with open-source rule packs over a linked repository, and attach its findings to threats as evidence.
+- **Code on threats**: show the code behind a threat as a snippet with `file:line`.
+- **Reachability v2**: which of a dependency's risky capabilities your own code can actually reach, so the heatmap shows what matters.
+- **Entry points as attack surface**: the HTTP routes read from code feed asset and flow extraction and the coverage check, not only the code summary.
+- **Re-apply review decisions**: a Re-run carries a decision when it regenerates the same threat. A decision it couldn't carry gets listed under "What changed", to apply again in one click.
 - **Coding-agent export**: threats written as security requirements and acceptance criteria.
-- **OIDC/SSO federation**.
+
+**Later: whole products and organisations.**
+
+- **Product-scope models**: break a product into components, model each one, then combine them, remove duplicates and flag contradictions between components.
+- **Technique matrix and kill chains** across a product's components.
+- **Org knowledge base**: internal standards, policies and past models as retrieval context.
+- **Design documents as input**: PRDs, BRDs and PDFs alongside descriptions, diagrams and code.
+- **PyPI ecosystem**: the same capability, drift and delta analysis for Python dependencies.
+- **OIDC/SSO federation**, and a CLI and GitHub Action that report to a server.
+
+**Research, alongside.** Each result goes into [docs/benchmarks.md](docs/benchmarks.md) with its date, models and sample size. Real-malware recall is measured: the static engine flags 12 of 20 real malicious npm packages, and every miss is named ([§7.4](docs/benchmarks.md#74-real-malware-recall-2026-10-15)). Next: a larger sample set, and recall again after reachability v2.
+
+**Not planned:** a malware scanner of our own (deobfuscation, a dynamic sandbox); an existing open-source scanner can add signal instead. Also not planned: scaling past one server process with SQLite.
 
 ## License
 
