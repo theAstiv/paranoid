@@ -128,7 +128,17 @@
     if (!base) { delta = null; return }
     try {
       const diff = await compareVersions(id, base.number, head.number)
-      if (id === params.id) delta = { base: base.number, head: head.number, diff }
+      // A6: the decisions the latest run carried, saved with its version.
+      const carried = head.carried_review?.decisions > 0 ? head.carried_review : null
+      if (id === params.id) {
+        delta = {
+          base: base.number,
+          head: head.number,
+          diff,
+          carried: carried?.decisions ?? null,
+          carriedFrom: carried?.from_version ?? null,
+        }
+      }
     } catch {
       if (id === params.id) delta = null
     }
@@ -810,7 +820,8 @@
 
     <!-- What the latest run or extract changed (Phase 2 A5) -->
     {#if !viewingPast && delta && !runActive}
-      <VersionDelta modelId={params.id} base={delta.base} head={delta.head} diff={delta.diff} />
+      <VersionDelta modelId={params.id} base={delta.base} head={delta.head} diff={delta.diff}
+        carried={delta.carried} carriedFrom={delta.carriedFrom} />
     {/if}
 
     <!-- Run summary: token usage by model, no prices (decided 2026-10-01) -->

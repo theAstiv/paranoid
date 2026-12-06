@@ -143,6 +143,26 @@ async def test_an_approved_threat_stays_approved_after_an_identical_rerun(model_
 
 
 @pytest.mark.asyncio
+async def test_the_carried_count_is_saved_with_the_version_and_listed(model_id):
+    await _run(model_id, _completing(make_stride_threats()))
+    first = await _threats_by_name(model_id)
+    await crud.update_threat_status(first[_SQLI]["id"], "approved")
+
+    events = await _run(model_id, _completing(make_stride_threats()))
+
+    complete = [e for e in events if e["step"] == "complete"][-1]
+    snap = await _snapshot(model_id, 2)
+    assert snap.carried_review == complete["data"]["carried_review"]
+    assert snap.carried_review["decisions"] == 1
+    # Results reads it from the list, without loading the snapshot.
+    listed = {v["number"]: v["carried_review"] for v in await versions.list_versions(model_id)}
+    assert listed == {2: snap.carried_review, 1: None}
+    # Re-saving v2's review state at the next run keeps its carried count.
+    await _run(model_id, _completing(make_stride_threats()))
+    assert (await _snapshot(model_id, 2)).carried_review == snap.carried_review
+
+
+@pytest.mark.asyncio
 async def test_a_changed_threat_comes_back_pending(model_id):
     await _run(model_id, _completing(make_stride_threats()))
     first = await _threats_by_name(model_id)

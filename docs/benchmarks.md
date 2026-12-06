@@ -14,6 +14,7 @@ Measured cost, time, reliability and output of Paranoid's pipeline, model routin
 - [6. Reliability](#6-reliability)
 - [7. Dependency capability engine](#7-dependency-capability-engine)
 - [8. Scoring and enrichment](#8-scoring-and-enrichment)
+- [9. Code as input: context-link `extract` vs MCP](#9-code-as-input-context-link-extract-vs-mcp-2026-12-04)
 - [Not measured yet](#not-measured-yet)
 - [Reproducing](#reproducing)
 
@@ -37,6 +38,7 @@ Measured cost, time, reliability and output of Paranoid's pipeline, model routin
 | Dependency threats on the fixture | **7, identical** in every run | [§7.2](#72-determinism-volume-and-storage-2026-10-01) |
 | LLM forging a dependency finding | **0** of 345 threats, including an adversarial prompt | [§7.3](#73-safety-checks-2026-10-01) |
 | Real malicious npm packages flagged (static, no LLM) | **12/20**: compromised releases **9/14**, malicious-intent packages **3/6**; every hit through install-time behaviour, every miss named. Not "catches supply-chain attacks" | [§7.4](#74-real-malware-recall-2026-10-15) |
+| Code as input, v1.7 `extract` vs v1.6.3 MCP (Juice Shop, CLI, n = 1 each) | **159 s vs 207 s**, **172K vs 149K tokens**, **35 vs 41 threats**; 200 HTTP routes now reach the prompt, but 135 of them come from a fixtures folder | [§9](#9-code-as-input-context-link-extract-vs-mcp-2026-12-04) |
 
 ---
 
@@ -491,12 +493,34 @@ The samples are handled as inert files: never installed or run. Each is decrypte
 
 ---
 
+## 9. Code as input: context-link `extract` vs MCP (2026-12-04)
+
+The B4 live check. v1.7 replaced the three-tier MCP funnel with one `context-link extract` subprocess (context-link 1.5.0), which also returns HTTP routes; those fill `CodeSummary.entry_points` without the LLM. Each arm ran once, so treat the differences as indications, not effects.
+
+- **Fixture:** OWASP Juice Shop at commit `bbcf269`, with a written description; STRIDE, 2 iterations, direct Anthropic API, main model `claude-sonnet-5-5`.
+- **Arms:** `paranoid-cli` 1.6.3 (PyPI wheel in its own venv) and the v1.7 branch, both `run --code`, with the same description. Plus one web run of v1.7 on the same repository as a code source (Haiku 5.5 for extraction).
+
+| | v1.6.3 CLI (MCP) | v1.7 CLI (`extract`) | v1.7 web |
+|---|---|---|---|
+| Threats (LLM + rules) | 41 (31 + 10) | 35 (25 + 10) | 38 (29 + 9) |
+| Tokens | 149,445 | 171,857 | 161,873 (7 calls) |
+| Time | 206.5 s | 158.8 s | 163 s of LLM steps |
+| Code context | 49 files, 23.7 KB, no routes | 48 files + 200 routes, 50 KB | 49 files + 200 routes |
+| Assets / flows | 33 / 33 | 45 / 24 | 33 / 24 |
+| Entry points in the code summary | 10 (written by the LLM) | 26 (from routes) | 26 (from routes) |
+
+- **Faster, slightly more tokens.** The v1.7 run was 48 s faster with about 15% more tokens, in line with a code context twice the size (50 KB with the routes, against 23.7 KB).
+- **Routes reach the prompt, but the wrong ones lead.** context-link found 253 routes and Paranoid keeps 200: 135 from `data/static/codefixes/` (Juice Shop's challenge answer files, not served code), 63 from `server.ts` and 2 from `routes/dataErasure.ts`. The first entry points in the code summary cite `data/static/codefixes/changeProductChallenge_1.ts`. Real source files should be ranked ahead of fixtures before the cap (open; see known-bugs).
+- **Not compared:** threat quality. No reference checklist exists for Juice Shop, and n = 1 can't separate the 41 → 35 change from run-to-run noise.
+
+---
+
 ## Not measured yet
 
 - **Threat quality for models other than Sonnet 5.5 and `gpt-4.1`** ([§1.3](#13-threat-quality-against-the-reference-checklist-2026-10-17)): each needs hand-graded runs first. Also not measured: quality on any system other than MediaDrop.
 - **OpenAI direct:** the `e2e-*` suites at n ≥ 3 (only `mc` has n = 3), `gpt-6-luna` above effort `none`, `gpt-6.1-sol` above `low` and in `e2e-web` / `e2e-enrich`.
 - **GPT-6 on Bedrock:** effort control (the request field name is unknown, so the setting has no effect), vision (the slots are text-only, so the PNG-only secrets manager is untested), prices (not in the AWS Price List API), and the `e2e-web` / `e2e-enrich` suites.
-- **Code as input** (`e2e-code`): needs the context-link binary on the bench machine.
+- **Code as input** (`e2e-code`) at n ≥ 3 and its threat quality: [§9](#9-code-as-input-context-link-extract-vs-mcp-2026-12-04) is one run per arm, outside the harness.
 - **Per-iteration yield** (where the curve flattens) and **per-step routing with `--enrich`**.
 - **Prompt caching on Bedrock:** not implemented, so Bedrock costs here are without it.
 - **Docker image and clean-machine install** timings.
