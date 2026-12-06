@@ -41,9 +41,13 @@ from backend.models.state import Threat
 
 logger = logging.getLogger(__name__)
 
-# The same threat, re-generated: near-identical text. The diff's own default
+# The same threat, re-generated. The LLM rewords a threat on every run, so the
+# same threat scores 0.86-0.95, not ~1.0: on a Juice Shop re-run (2026-12-04),
+# 0.97 carried only the 3 rule-engine decisions of 23, while every pair from
+# 0.92 to 0.97 was the same threat. Below ~0.88 wrong pairs appeared ("weak
+# password hashing" with "plaintext card storage"). The diff's own default
 # (0.75) pairs threats a reviewer would not call the same.
-CARRY_MATCH_THRESHOLD = 0.97
+CARRY_MATCH_THRESHOLD = 0.92
 
 
 def _embed(text: str) -> list[float]:

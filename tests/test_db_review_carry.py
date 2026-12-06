@@ -8,6 +8,7 @@ vector).
 
 import asyncio
 import json
+import math
 import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -503,3 +504,19 @@ def test_match_threats_pairs_only_within_a_category():
     matches = review_carry.match_threats(base, head)
 
     assert {i: m["id"] for i, m in matches.items()} == {1: "a"}
+
+
+@pytest.mark.parametrize(("similarity", "carried"), [(0.94, True), (0.921, True), (0.919, False)])
+def test_a_reworded_threat_carries_at_0_92_similarity(monkeypatch, similarity, carried):
+    """An LLM rewording scores 0.86-0.95 (A6 live check), so 0.97 carried almost nothing."""
+    vectors_by_text = {
+        "API: base": [1.0, 0.0],
+        "API: reworded": [similarity, math.sqrt(1 - similarity**2)],
+    }
+    monkeypatch.setattr(review_carry, "_embed", vectors_by_text.__getitem__)
+    base = [{"id": "a", "target": "API", "description": "base", "stride_category": "Tampering"}]
+    head = [{"target": "API", "description": "reworded", "stride_category": "Tampering"}]
+
+    matches = review_carry.match_threats(base, head)
+
+    assert ({i: m["id"] for i, m in matches.items()} == {0: "a"}) is carried
