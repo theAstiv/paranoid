@@ -328,9 +328,8 @@ def show(as_json: bool) -> None:
                 shown = str(r.value) if r.value != "" else "(empty)"
             click.echo(f"  {_LABELS[r.field] + ':':<19} {shown:<34} [{r.source}]")
         click.echo()
-        click.echo("  Precedence: env > .env > config.json > default. An env or .env value")
-        click.echo("  equal to the built-in default doesn't override config.json. --provider,")
-        click.echo("  --model and -n/--iterations override all of them for one run.")
+        click.echo("  Precedence: env > .env > config.json > default. --provider, --model")
+        click.echo("  and -n/--iterations override all of them for one run.")
         click.echo()
 
         click.secho("Config file:", fg="cyan")
