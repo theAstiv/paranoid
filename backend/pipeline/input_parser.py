@@ -2,10 +2,18 @@
 
 This module parses structured input following the Input-template.md format,
 extracting component descriptions and assumptions for STRIDE and MAESTRO frameworks.
+
+The prompt carries each tagged block as written (``source_text``). The fields
+parsed out of it are a best-effort view: rebuilding the prompt from them used
+to drop every ``- **Key:** value`` line and every section the parser didn't
+know about.
+
+Everything here runs on user-supplied text, so it parses with ``str.find`` and
+line splits instead of regular expressions: each helper is linear in the input.
 """
 
 import logging
-import re
+import string
 
 from pydantic import ValidationError
 
@@ -19,6 +27,11 @@ from backend.models.extended import (
 
 logger = logging.getLogger(__name__)
 
+# str.lower() can change a string's length ("İ" becomes two characters), which
+# would shift every index taken from the lowered copy. Tags and headers are
+# ASCII, so lowering ASCII letters alone is enough and keeps indexes aligned.
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
 
 def _extract_xml_section(text: str, tag: str) -> str | None:
     """Extract content from XML tags.
@@ -28,13 +41,56 @@ def _extract_xml_section(text: str, tag: str) -> str | None:
         tag: Tag name to extract (without angle brackets)
 
     Returns:
-        Content between opening and closing tags, or None if not found
+        Content between the first opening tag and the first closing tag after
+        it (tag names match case-insensitively), or None if not found
     """
-    pattern = rf"<{tag}>(.*?)</{tag}>"
-    match = re.search(pattern, text, re.DOTALL | re.IGNORECASE)
-    if match:
-        return match.group(1).strip()
-    return None
+    lowered = text.translate(_ASCII_LOWER)
+    tag = tag.translate(_ASCII_LOWER)
+    opening = f"<{tag}>"
+    start = lowered.find(opening)
+    if start == -1:
+        return None
+    start += len(opening)
+    end = lowered.find(f"</{tag}>", start)
+    if end == -1:
+        return None
+    return text[start:end].strip()
+
+
+def _strip_fence_lines(content: str) -> str:
+    """Drop the Markdown fence lines that wrap the tags in the examples.
+
+    The example files write each tag inside its own ```xml fence, so a tagged
+    block starts with a closing ``` line and ends with an opening ```xml line.
+    Only fences at the edges are dropped; one inside the block is content.
+    """
+    lines = content.splitlines()
+    while lines and (not lines[0].strip() or lines[0].strip().startswith("```")):
+        lines.pop(0)
+    while lines and (not lines[-1].strip() or lines[-1].strip().startswith("```")):
+        lines.pop()
+    return "\n".join(lines)
+
+
+def _find_bold_header(text: str, header: str, *, ignore_case: bool) -> int:
+    """Return the index just past ``**header**`` in text, or -1."""
+    needle = f"**{header}**"
+    haystack = text
+    if ignore_case:
+        needle = needle.translate(_ASCII_LOWER)
+        haystack = text.translate(_ASCII_LOWER)
+    index = haystack.find(needle)
+    return -1 if index == -1 else index + len(needle)
+
+
+def _split_bold_key(line: str) -> tuple[str, str] | None:
+    """Split ``**Key:** value`` into ("Key", "value"); None if not that shape."""
+    if not line.startswith("**"):
+        return None
+    close = line.find(":**", 2)
+    if close == -1:
+        return None
+    return line[2:close], line[close + 3 :].strip()
 
 
 def _extract_bulleted_list(text: str, header: str) -> list[str]:
@@ -48,15 +104,12 @@ def _extract_bulleted_list(text: str, header: str) -> list[str]:
         List of items (without bullet markers)
     """
     items = []
-    # Find the header
-    pattern = rf"\*\*{re.escape(header)}\*\*"
-    match = re.search(pattern, text, re.IGNORECASE)
-    if not match:
+    header_end = _find_bold_header(text, header, ignore_case=True)
+    if header_end == -1:
         return items
 
     # Extract text after header until next header or end
-    remaining_text = text[match.end() :]
-    lines = remaining_text.split("\n")
+    lines = text[header_end:].split("\n")
 
     for raw_line in lines:
         line = raw_line.strip()
@@ -78,13 +131,18 @@ def _extract_key_value(text: str, key: str) -> str:
         key: Key to search for (e.g., "Name:", "Purpose:")
 
     Returns:
-        Value associated with the key
+        Value associated with the key: the text after it, up to the next line
+        that starts with ``**`` or the next blank line
     """
-    pattern = rf"\*\*{re.escape(key)}\*\*\s*(.+?)(?=\n\*\*|\n\n|$)"
-    match = re.search(pattern, text, re.DOTALL)
-    if match:
-        return match.group(1).strip()
-    return ""
+    key_end = _find_bold_header(text, key, ignore_case=False)
+    if key_end == -1:
+        return ""
+    value = text[key_end:].lstrip()
+    for stop in ("\n**", "\n\n"):
+        index = value.find(stop)
+        if index != -1:
+            value = value[:index]
+    return value.strip()
 
 
 def _extract_subsections(text: str, header: str) -> dict[str, list[str]]:
@@ -95,16 +153,15 @@ def _extract_subsections(text: str, header: str) -> dict[str, list[str]]:
         header: Parent header to search for
 
     Returns:
-        Dictionary mapping subsection names to their bulleted items
+        Dictionary mapping subsection names to their items: the value written
+        inline on the ``- **Key:** value`` line, then the bullets under it
     """
-    result = {}
-    pattern = rf"\*\*{re.escape(header)}\*\*"
-    match = re.search(pattern, text, re.IGNORECASE)
-    if not match:
+    result: dict[str, list[str]] = {}
+    header_end = _find_bold_header(text, header, ignore_case=True)
+    if header_end == -1:
         return result
 
-    remaining_text = text[match.end() :]
-    lines = remaining_text.split("\n")
+    lines = text[header_end:].split("\n")
 
     current_subsection = None
     for line in lines:
@@ -118,16 +175,12 @@ def _extract_subsections(text: str, header: str) -> dict[str, list[str]]:
             break
 
         # Check for subsection headers (indented or prefixed with dash)
-        if line_stripped.startswith("- **") and ":**" in line_stripped:
-            # Extract subsection name
-            subsection_match = re.search(r"- \*\*(.+?):\*\*", line_stripped)
-            if subsection_match:
-                current_subsection = subsection_match.group(1)
-                result[current_subsection] = []
+        key_value = _split_bold_key(line_stripped[2:]) if line_stripped.startswith("- ") else None
+        if key_value and key_value[0]:
+            current_subsection, inline_value = key_value
+            result[current_subsection] = [inline_value] if inline_value else []
         elif current_subsection and line_stripped.startswith("- "):
-            # Add item to current subsection (remove nested bullet markers)
-            item = re.sub(r"^-\s+", "", line_stripped)
-            result[current_subsection].append(item)
+            result[current_subsection].append(line_stripped[2:].strip())
 
     return result
 
@@ -180,6 +233,7 @@ def parse_stride_component_description(text: str) -> StrideComponentDescription 
             data_handled=data_handled,
             trust_level=trust_level,
             dependencies=dependencies,
+            source_text=_strip_fence_lines(content),
         )
     except ValidationError as e:
         logger.warning("STRIDE component description failed validation: %s", e)
@@ -255,6 +309,7 @@ def parse_maestro_component_description(text: str) -> MaestroComponentDescriptio
             interfaces=interfaces,
             trust_boundaries=trust_boundaries,
             dependencies=dependencies,
+            source_text=_strip_fence_lines(content),
         )
     except ValidationError as e:
         logger.warning("MAESTRO component description failed validation: %s", e)
@@ -294,6 +349,7 @@ def parse_stride_assumptions(text: str) -> StrideAssumptions | None:
             constraints=constraints,
             operational_considerations=operational_considerations,
             focus_areas=focus_areas,
+            source_text=_strip_fence_lines(content),
         )
     except ValidationError as e:
         logger.warning("STRIDE assumptions failed validation: %s", e)
@@ -341,6 +397,7 @@ def parse_maestro_assumptions(text: str) -> MaestroAssumptions | None:
             agentic_considerations=agentic_considerations,
             operational_considerations=operational_considerations,
             focus_areas=focus_areas,
+            source_text=_strip_fence_lines(content),
         )
     except ValidationError as e:
         logger.warning("MAESTRO assumptions failed validation: %s", e)
@@ -375,8 +432,12 @@ def format_structured_description_for_prompt(
         component_desc: Parsed component description
 
     Returns:
-        Formatted string suitable for prompt inclusion
+        The tagged block as written when the model came from the parser;
+        otherwise text rebuilt from the parsed fields
     """
+    if component_desc.source_text:
+        return component_desc.source_text
+
     lines = [f"**Component Name:** {component_desc.name}"]
 
     if isinstance(component_desc, StrideComponentDescription):
@@ -422,8 +483,12 @@ def format_structured_assumptions_for_prompt(
         assumptions: Parsed assumptions
 
     Returns:
-        Formatted string suitable for prompt inclusion
+        The tagged block as written when the model came from the parser;
+        otherwise text rebuilt from the parsed fields
     """
+    if assumptions.source_text:
+        return assumptions.source_text
+
     lines = []
 
     if isinstance(assumptions, StrideAssumptions):

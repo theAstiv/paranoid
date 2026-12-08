@@ -129,9 +129,9 @@ def test_extract_key_value_stops_at_next_bold():
 
 def test_extract_subsections_basic():
     # _extract_subsections treats `- **Key:**` lines as subsection headers and
-    # subsequent `- item` lines as values.  Inline values on the header line
-    # (e.g. `- **Languages:** Python, Go`) are intentionally ignored by the
-    # parser — only the follow-up bullet lines are collected.
+    # subsequent `- item` lines as values.  An inline value on the header line
+    # (`- **Languages:** Python, Go`) becomes the first item; see
+    # test_input_parser_examples.py.
     text = "**Technology Stack:**\n  - **Languages:**\n  - Python\n  - Go\n"
     result = _extract_subsections(text, "Technology Stack:")
     assert "Languages" in result
@@ -448,6 +448,17 @@ def test_format_maestro_description_contains_mission_alignment():
     result = parse_maestro_component_description(MAESTRO_COMPONENT_TEXT)
     assert result is not None
     formatted = format_structured_description_for_prompt(result)
+    assert "Approve or deny personal loan applications" in formatted
+    assert "Semi-autonomous" in formatted
+
+
+def test_format_maestro_description_rebuilds_without_source_text():
+    """A model built by hand (no source_text) is still rendered from its fields."""
+    result = parse_maestro_component_description(MAESTRO_COMPONENT_TEXT)
+    assert result is not None
+    formatted = format_structured_description_for_prompt(
+        result.model_copy(update={"source_text": ""})
+    )
     assert "Mission Alignment" in formatted
 
 
