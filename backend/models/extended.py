@@ -308,6 +308,10 @@ class StrideComponentDescription(BaseModel):
         list[str],
         Field(description="External dependencies"),
     ]
+    source_text: Annotated[
+        str,
+        Field(description="The tagged block as written; what the prompt carries"),
+    ] = ""
 
 
 class MaestroComponentDescription(BaseModel):
@@ -348,6 +352,10 @@ class MaestroComponentDescription(BaseModel):
         list[str],
         Field(description="External dependencies"),
     ]
+    source_text: Annotated[
+        str,
+        Field(description="The tagged block as written; what the prompt carries"),
+    ] = ""
 
 
 class StrideAssumptions(BaseModel):
@@ -377,6 +385,10 @@ class StrideAssumptions(BaseModel):
         list[str],
         Field(description="Threat modeling focus areas"),
     ]
+    source_text: Annotated[
+        str,
+        Field(description="The tagged block as written; what the prompt carries"),
+    ] = ""
 
 
 class MaestroAssumptions(BaseModel):
@@ -418,6 +430,10 @@ class MaestroAssumptions(BaseModel):
         list[str],
         Field(description="Threat modeling focus areas"),
     ]
+    source_text: Annotated[
+        str,
+        Field(description="The tagged block as written; what the prompt carries"),
+    ] = ""
 
 
 class ThreatModelConfig(BaseModel):
