@@ -1,0 +1,51 @@
+rules:
+  - id: network-stdlib-call
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Opens a network connection via a standard-library module (socket,
+      urllib.request, http.client, ftplib, smtplib, telnetlib, asyncio
+      streams).
+    metadata:
+      category: network
+    # One explicit pattern per API instead of one clever regex. Each of these
+    # is a different module, and a reviewer should be able to read the list.
+    pattern-either:
+      - pattern: socket.socket(...)
+      - pattern: socket.create_connection(...)
+      - pattern: socket.create_server(...)
+      - pattern: urllib.request.urlopen(...)
+      - pattern: urllib.request.urlretrieve(...)
+      - pattern: http.client.HTTPConnection(...)
+      - pattern: http.client.HTTPSConnection(...)
+      - pattern: ftplib.FTP(...)
+      - pattern: ftplib.FTP_TLS(...)
+      - pattern: smtplib.SMTP(...)
+      - pattern: smtplib.SMTP_SSL(...)
+      - pattern: telnetlib.Telnet(...)
+      - pattern: asyncio.open_connection(...)
+
+  - id: network-http-client-call
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Makes an HTTP request via a third-party client library (requests, httpx,
+      aiohttp, urllib3).
+    metadata:
+      category: network
+    # Split from the stdlib rule because the two read differently in a
+    # report: "uses requests" is normal, "opens a raw socket" deserves a look.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: requests.$FUNC(...)
+              - pattern: httpx.$FUNC(...)
+          # Only the calls that send something or open a session. Building a
+          # request object (requests.Request(...)) sends nothing by itself.
+          - metavariable-regex:
+              metavariable: $FUNC
+              regex: ^(get|post|put|patch|delete|head|options|request|stream|Session|session|Client|AsyncClient)$
+      - pattern: aiohttp.ClientSession(...)
+      - pattern: aiohttp.request(...)
+      - pattern: urllib3.PoolManager(...)
+      - pattern: urllib3.request(...)
