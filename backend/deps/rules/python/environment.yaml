@@ -1,0 +1,28 @@
+rules:
+  - id: environment-serialize-env
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Turns the full process environment into one string — a common
+      exfiltration shape.
+    metadata:
+      category: environment
+    # Same line the JS pack draws: reading one variable is normal, dumping all
+    # of them is what a stealer does. Copies (os.environ.copy(), dict(...))
+    # are left alone, they are how the Python docs build a child process env.
+    pattern-either:
+      - pattern: json.dumps(os.environ, ...)
+      - pattern: str(os.environ)
+      - pattern: repr(os.environ)
+
+  - id: environment-env-spread
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Spreads the full process environment into a new dict — a common
+      exfiltration shape.
+    metadata:
+      category: environment
+    # Mirrors the JS {...process.env} rule exactly, including its precision:
+    # only the bare spread matches, {**os.environ, "X": "1"} does not.
+    pattern: "{**os.environ}"

@@ -1,0 +1,59 @@
+rules:
+  - id: process-subprocess-call
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Spawns a child process via the `subprocess` module or asyncio's
+      subprocess helpers — called directly, or passed by reference
+      (functools.partial, map, Thread(target=...)).
+    metadata:
+      category: process
+    # Much shorter than the JS rule, on purpose. Semgrep resolves Python
+    # imports by itself, so `import subprocess as sp`, `from subprocess import
+    # run` and `from subprocess import run as r` all match the plain
+    # `subprocess.$FUNC` below. The JS pack needs its pattern-inside ladder
+    # only because require() bindings aren't resolved. The fixture proves the
+    # alias cases.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: subprocess.$FUNC(...)
+              - pattern: $CALLEE(..., subprocess.$FUNC, ...)
+              # A keyword argument is its own shape in Semgrep, the positional
+              # pattern above doesn't reach Thread(target=subprocess.run).
+              - pattern: $CALLEE(..., $KW=subprocess.$FUNC, ...)
+          - metavariable-regex:
+              metavariable: $FUNC
+              regex: ^(run|call|check_call|check_output|Popen|getoutput|getstatusoutput)$
+      # Its own regex for asyncio. Sharing the one above would catch
+      # asyncio.run(), which only runs a coroutine and is in most async code.
+      - patterns:
+          - pattern-either:
+              - pattern: asyncio.$FUNC(...)
+              - pattern: $CALLEE(..., asyncio.$FUNC, ...)
+              - pattern: $CALLEE(..., $KW=asyncio.$FUNC, ...)
+          - metavariable-regex:
+              metavariable: $FUNC
+              regex: ^create_subprocess_(exec|shell)$
+
+  - id: process-os-call
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Runs a command or starts/replaces a process through the low-level `os`
+      and `pty` functions (system, popen, exec*, spawn*, posix_spawn,
+      startfile, pty.spawn).
+    metadata:
+      category: process
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: os.$FUNC(...)
+              - pattern: $CALLEE(..., os.$FUNC, ...)
+              - pattern: $CALLEE(..., $KW=os.$FUNC, ...)
+          - metavariable-regex:
+              metavariable: $FUNC
+              # exec[lv]p?e? is all eight exec variants (execl, execle, execlp,
+              # execlpe, execv, execve, execvp, execvpe). spawn works the same.
+              regex: ^(system|popen|startfile|posix_spawnp?|exec[lv]p?e?|spawn[lv]p?e?)$
+      - pattern: pty.spawn(...)

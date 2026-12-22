@@ -1,6 +1,7 @@
 """Semgrep-backed capability scanner for a fetched dependency source tree.
 
-Wraps `semgrep scan --config backend/deps/rules/js ...` as a subprocess.
+Wraps `semgrep scan --config backend/deps/rules/js ...` (or `rules/python`
+for PyPI packages) as a subprocess.
 Semgrep missing, crashing, or timing out degrades to a `status` on the
 returned profile plus a log line — never an exception to callers, matching
 the optional-tool pattern used for context-link (backend/code/context_link.py).
@@ -19,6 +20,7 @@ import subprocess
 import sys
 import weakref
 from pathlib import Path
+from typing import Literal
 
 from backend.config import settings
 from backend.deps.install_hooks import find_install_hooks, find_install_time_files
@@ -56,6 +58,12 @@ def _get_scan_semaphore() -> asyncio.Semaphore:
 
 
 RULES_DIR = Path(__file__).resolve().parent / "rules" / "js"
+# One rule pack per ecosystem. RULES_DIR above stays as the npm pack so
+# everything that already imports it keeps working, I only add the lookup
+# next to it. A missing key must raise, never fall back to npm: the wrong
+# pack doesn't crash, it just finds nothing and the package looks clean.
+Ecosystem = Literal["npm", "pypi"]
+RULES_DIRS: dict[str, Path] = {"npm": RULES_DIR, "pypi": RULES_DIR.parent / "python"}
 # Per-file limit passed to Semgrep's own --timeout, and a much larger budget
 # for the whole run — a package with a few large dist/ bundles must not trip
 # the whole-run kill just because each file takes a while.
@@ -132,12 +140,14 @@ _MAX_EXTRA_TARGETS_ARGV_CHARS = 28_000
 _MAX_EXTRA_TARGETS_TOTAL = 2000
 
 
-def _semgrep_base_args(binary: str, *, scan_unknown_extensions: bool) -> list[str]:
+def _semgrep_base_args(
+    binary: str, *, scan_unknown_extensions: bool, rules_dir: Path = RULES_DIR
+) -> list[str]:
     args = [
         binary,
         "scan",
         "--config",
-        str(RULES_DIR),
+        str(rules_dir),
         "--json",
         "--metrics=off",
         "--disable-version-check",
@@ -238,6 +248,18 @@ async def _run_semgrep_extra_only(binary: str, targets: tuple[Path, ...]) -> tup
     `_run_semgrep_scan`)."""
     args = _semgrep_base_args(binary, scan_unknown_extensions=True)
     args.extend(str(p) for p in targets)
+    return await _exec_semgrep(args)
+
+
+async def _run_semgrep_pypi(binary: str, target: Path) -> tuple[int, str, str]:
+    """One plain semgrep run over `target` with the Python pack.
+
+    No extra targets and no batching here. Python packages don't go through
+    find_reachable yet (see scan_source), so there is nothing to batch. Once
+    a Python import walker exists this should grow the same batching that
+    `_run_semgrep_scan` has for npm."""
+    args = _semgrep_base_args(binary, scan_unknown_extensions=False, rules_dir=RULES_DIRS["pypi"])
+    args.append(str(target))
     return await _exec_semgrep(args)
 
 
@@ -447,14 +469,25 @@ def _is_recoverable_error(error: dict) -> bool:
 
 
 async def scan_source(
-    path: Path, source_kind: SourceKind, *, name: str, version: str
+    path: Path,
+    source_kind: SourceKind,
+    *,
+    name: str,
+    version: str,
+    ecosystem: Ecosystem = "npm",
 ) -> CapabilityProfile:
     """Scan `path` (an already-fetched, extracted package source tree) for capabilities.
 
     `name`/`version` identify the package in the returned profile — `scan_source`
     itself is stateless with respect to package identity, so the caller supplies
     them (matching `fetch_source`'s `ResolvedPackage` input elsewhere in this package).
+
+    `ecosystem` picks the Semgrep rule pack (see RULES_DIRS). npm by default so
+    every existing caller keeps scanning exactly as before.
     """
+    if ecosystem not in RULES_DIRS:
+        raise ValueError(f"No Semgrep rule pack for ecosystem {ecosystem!r}")
+
     binary = resolve_semgrep_binary()
     if binary is None:
         logger.warning(
@@ -476,9 +509,14 @@ async def scan_source(
     install_time_files = (
         find_install_time_closure(path, raw_install_time_files) | raw_install_time_files
     )
+    # Python packages skip find_reachable for now. It only follows JS
+    # require()/import, and the files it hands back get scanned with
+    # --scan-unknown-extensions. With the Python pack loaded, that would make
+    # Semgrep parse JS as Python. Python needs its own import walker, till then
+    # nothing gets promoted and every file just keeps its path class.
     promoted, unscanned_files = (
         find_reachable(path, classify_path, raw_install_time_files)
-        if path.is_dir()
+        if path.is_dir() and ecosystem == "npm"
         else ({}, set())
     )
     sorted_unscanned = sorted(unscanned_files)
@@ -504,7 +542,10 @@ async def scan_source(
 
     try:
         async with _get_scan_semaphore():
-            runs = await _run_semgrep_scan(binary, path, extra_targets)
+            if ecosystem == "pypi":
+                runs = [await _run_semgrep_pypi(binary, path)]
+            else:
+                runs = await _run_semgrep_scan(binary, path, extra_targets)
     except TimeoutError:
         logger.warning("Semgrep scan timed out after %ss for %s@%s", _SCAN_TIMEOUT_S, name, version)
         return CapabilityProfile(
