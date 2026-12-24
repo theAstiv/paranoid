@@ -5,7 +5,7 @@
   "description": "Arsenal demo fixture for Paranoid's dependency capability engine (W3-4). Not a real published package.",
   "dependencies": {
     "express": "^5.2.1",
-    "axios": "^1.20.0",
+    "axios": "^1.22.0",
     "sharp": "^0.35.5",
     "esbuild": "^0.28.2",
     "jsonwebtoken": "^9.0.3",
